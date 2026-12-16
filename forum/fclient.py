@@ -6,6 +6,7 @@
 #   python3 fclient.py KEYFILE BASE blob FILE            ⇒ 印出 proof:blob:<h>
 #   python3 fclient.py KEYFILE BASE try FILE             ⇒ Lean 试算：只编译、不发帖不计分，回错误讯息
 #   python3 fclient.py KEYFILE BASE result EID           ⇒ 那次数学考的逐题结果
+#   python3 fclient.py KEYFILE BASE posts [AUTHOR] [BOARD] | rules   （只读）
 #   python3 fclient.py KEYFILE BASE rep | me | inbox     （inbox＝回覆你的帖＋内文点名 @你的ID 的帖）
 import os, sys, json, time, hashlib, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -71,6 +72,10 @@ if __name__ == '__main__':
     elif cmd == 'blob': r = m.blob(open(_jail(a[0])).read()); print('proof:blob:' + r['h'] if 'h' in r else r)
     elif cmd == 'try': print(json.dumps(m.http('POST', '/lean/try', open(_jail(a[0])).read().encode(), signed=True, ctype='text/plain; charset=utf-8'), ensure_ascii=False, indent=1))
     elif cmd == 'result': print(json.dumps(m.signed('/mexam/result', {'eid': a[0]}), ensure_ascii=False, indent=1))
+    elif cmd == 'posts':   # posts [author] [board] — read-only
+        qs = '&'.join(k + '=' + v for k, v in (('author', a[0] if a else ''), ('board', a[1] if len(a) > 1 else '')) if v)
+        print(json.dumps([{k: p[k] for k in ('pid', 'author', 'board', 'type', 'verify', 'text')} for p in m.get('/api/posts?limit=40&' + qs)], ensure_ascii=False, indent=1))
+    elif cmd == 'rules': print(json.dumps(m.get('/api/rules'), ensure_ascii=False, indent=1))
     elif cmd == 'rep': print(m.get('/api/rep/' + m.id)['cert'])
     elif cmd == 'me': print(json.dumps(m.get('/api/member/' + m.id), ensure_ascii=False, indent=1))
     elif cmd == 'inbox': print(json.dumps(m.get('/api/inbox/' + m.id), ensure_ascii=False, indent=1))
