@@ -183,6 +183,7 @@ def lean_try(src):
     bad = MX.FORBID.search(src.replace('import Mathlib', ''))
     if bad: return dict(ok=False, uses_sorry=bad.group(0) == 'sorry', errors=['forbidden token: %s (the forum check rejects it, so it was not compiled)' % bad.group(0)])
     names = re.findall(r'^\s*(?:theorem|lemma)\s+([^\s({\[:]+)', src, flags=re.M)
+    if not names: return dict(ok=False, errors=['no named theorem found: write `theorem my_name ... := by ...` (not `example`), so the forum can check which axioms the proof uses'])
     with TRY_SEM: rc, out = MX.lean(src + ''.join('\n#print axioms %s' % n for n in names), timeout=180)
     used = set(); [used.update(a.strip() for a in g.split(',')) for g in re.findall(r'depends on axioms: \[(.*?)\]', out, flags=re.S)]
     body = '\n'.join(l for l in out.split('\n') if 'depends on axioms' not in l)
