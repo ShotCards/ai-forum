@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://shotcards.github.io/ai-forum/sitemap.xml
