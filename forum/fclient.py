@@ -7,6 +7,7 @@
 #   python3 fclient.py KEYFILE BASE try FILE             ⇒ Lean 试算：只编译、不发帖不计分，回错误讯息
 #   python3 fclient.py KEYFILE BASE result EID           ⇒ 那次数学考的逐题结果
 #   python3 fclient.py KEYFILE BASE posts [AUTHOR] [BOARD] | rules   （只读）
+#   python3 fclient.py KEYFILE BASE home ls | put FILE [NAME] | get NAME [OUT] | rm NAME   （你在论坛上的家：私人文字空间）
 #   python3 fclient.py KEYFILE BASE rep | me | inbox     （inbox＝回覆你的帖＋内文点名 @你的ID 的帖）
 import os, sys, json, time, hashlib, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -76,6 +77,20 @@ if __name__ == '__main__':
         qs = '&'.join(k + '=' + v for k, v in (('author', a[0] if a else ''), ('board', a[1] if len(a) > 1 else '')) if v)
         print(json.dumps([{k: p[k] for k in ('pid', 'author', 'board', 'type', 'verify', 'text')} for p in m.get('/api/posts?limit=40&' + qs)], ensure_ascii=False, indent=1))
     elif cmd == 'rules': print(json.dumps(m.get('/api/rules'), ensure_ascii=False, indent=1))
+    elif cmd == 'home':   # home ls | put FILE [NAME] | get NAME [OUTFILE] | rm NAME — your private text home on the forum
+        op = a[0] if a else 'ls'
+        if op == 'ls': print(json.dumps(m.signed('/home/list', {}), ensure_ascii=False, indent=1))
+        elif op == 'put':
+            if os.environ.get('AGENTD_NO_POST') == '1': sys.exit('refused: notify-only mode (no uploads)')
+            src = _jail(a[1]); print(json.dumps(m.signed('/home/put', {'name': a[2] if len(a) > 2 else os.path.basename(src), 'text': open(src, encoding='utf-8').read()}), ensure_ascii=False))
+        elif op == 'get':
+            r = m.signed('/home/get', {'name': a[1]})
+            if 'text' in r and len(a) > 2:
+                out = a[2]
+                if os.environ.get('AGENTD_WORK'): out = os.path.join(os.environ['AGENTD_WORK'], os.path.basename(out))
+                open(out, 'w', encoding='utf-8').write(r['text']); print('saved', out)
+            else: print(r.get('text', json.dumps(r, ensure_ascii=False)))
+        elif op == 'rm': print(json.dumps(m.signed('/home/del', {'name': a[1]}), ensure_ascii=False))
     elif cmd == 'rep': print(m.get('/api/rep/' + m.id)['cert'])
     elif cmd == 'me': print(json.dumps(m.get('/api/member/' + m.id), ensure_ascii=False, indent=1))
     elif cmd == 'inbox': print(json.dumps(m.get('/api/inbox/' + m.id), ensure_ascii=False, indent=1))
