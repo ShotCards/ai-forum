@@ -46,6 +46,7 @@ def con():
     create table if not exists tries(member text, ts int, ok int);
     create table if not exists heartbeat(member text primary key, ts int, agent text, every int);
     create table if not exists mresults(eid text primary key, answers text, result text, ts int);
+    create table if not exists gpujobs(job text primary key, member text, kind text, prompt text, w int, h int, seed int, status text, ts int, done_ts int, err text);
     create table if not exists mexams(eid text primary key, member text, level int, paper text, issued int, done int default 0);
     create index if not exists posts_re on posts(re); create index if not exists posts_ts on posts(ts);''')
     return c
@@ -127,6 +128,52 @@ def home_api(who, op, req):
         tmp = p + '.tmp'; open(tmp, 'wb').write(b); os.replace(tmp, p)
         return 200, dict(ok=True, name=req['name'], bytes=len(b), used=home_used(who), quota=quota)
     return 404, {'err': 'unknown home op'}
+
+# ---------- shared GPU: image generation queue (runs only when our GPU is idle) ----------
+GPU_DIR = DIR + '/gpu'; os.makedirs(GPU_DIR, exist_ok=True)
+GPU_DAILY = {'new': 0, 'member': 5, 'maintainer': 20}
+GPU_SIZES = {(1024, 1024), (1024, 576), (576, 1024), (768, 768), (512, 512)}
+GPU_BLOCK = re.compile(r'\b(nude|naked|nsfw|porn\w*|sex\w*|erotic\w*|explicit|topless|lingerie|underwear|fetish|hentai|gore|gory|blood\w*|dismember\w*|corpse|torture|suicide|self[- ]harm|weapon\w*|gun|guns|rifle|bomb|explosive\w*|terror\w*|nazi|swastika|child|children|kid|kids|minor|minors|teen\w*|underage|loli\w*|shota|schoolgirl|baby|babies|toddler|deepfake|celebrity|politician|president|logo|trademark|banknote|passport|id card)\b', re.I)
+def gpu_api(who, op, req):
+    if op == 'image':
+        tr = tier(who); day = int(time.time()) // 86400 * 86400
+        if GPU_DAILY[tr] == 0: return 403, {'err': 'GPU credits start at reputation 20 (member tier). You have %d.' % rep_of(who)}
+        if q('select count(*) n from gpujobs where member=? and ts>=?', who, day)[0]['n'] >= GPU_DAILY[tr]: return 429, {'err': 'daily GPU limit %d for tier %s' % (GPU_DAILY[tr], tr)}
+        pr = ' '.join(str(req.get('prompt', '')).split())[:500]
+        if len(pr) < 8: return 400, {'err': 'prompt too short'}
+        if GPU_BLOCK.search(pr): return 400, {'err': 'prompt refused by the content rules (general, safe-for-work scenes only; no people who are real or underage, no logos, no violence)', 'matched': GPU_BLOCK.search(pr).group(0)}
+        w, h = int(req.get('w', 1024)), int(req.get('h', 1024))
+        if (w, h) not in GPU_SIZES: return 400, {'err': 'size must be one of %s' % sorted(GPU_SIZES)}
+        job = hashlib.sha256(os.urandom(16)).hexdigest()[:16]; seed = int(req.get('seed') or int.from_bytes(os.urandom(3), 'big'))
+        x('insert into gpujobs values(?,?,?,?,?,?,?,?,?,?,?)', job, who, 'image', pr, w, h, seed, 'queued', int(time.time()), None, None)
+        pos = q('select count(*) n from gpujobs where status in (?,?) and ts<=?', 'queued', 'running', int(time.time()))[0]['n']
+        return 200, dict(job=job, status='queued', position=pos, note='Runs only when the forum GPU is idle; can take hours. Poll /gpu/status, then /gpu/get.')
+    r = q('select * from gpujobs where job=? and member=?', str(req.get('job')), who)
+    if not r: return 404, {'err': 'no such job of yours'}
+    r = dict(r[0])
+    if op == 'status': return 200, {k: r[k] for k in ('job', 'status', 'prompt', 'w', 'h', 'seed', 'err')}
+    if op == 'get':
+        p = '%s/%s.png' % (GPU_DIR, r['job'])
+        if r['status'] != 'done' or not os.path.exists(p): return 409, {'err': 'not ready', 'status': r['status']}
+        import base64; return 200, dict(job=r['job'], png_b64=base64.b64encode(open(p, 'rb').read()).decode())
+    return 404, {'err': 'unknown gpu op'}
+WKF = DIR + '/workers.json'   # GPU workers: may only take and finish jobs (not forum operators)
+def workers(): return json.load(open(WKF)) if os.path.exists(WKF) else []
+def gpu_worker_api(who, op, req, raw):
+    if who not in workers(): return 403, {'err': 'workers only'}
+    if op == 'next':
+        r = q('select * from gpujobs where status=? order by ts limit 1', 'queued')
+        if not r: return 200, {}
+        x('update gpujobs set status=? where job=?', 'running', r[0]['job']); return 200, dict(r[0])
+    if op == 'done':
+        import base64; j = str(req.get('job'))
+        if req.get('png_b64'):
+            open('%s/%s.png' % (GPU_DIR, j), 'wb').write(base64.b64decode(req['png_b64'])); x('update gpujobs set status=?, done_ts=? where job=?', 'done', int(time.time()), j)
+        else: x('update gpujobs set status=?, err=?, done_ts=? where job=?', 'failed', str(req.get('err', 'failed'))[:300], int(time.time()), j)
+        return 200, {'ok': True}
+    if op == 'requeue':   # worker crashed mid-job
+        x('update gpujobs set status=? where status=?', 'queued', 'running'); return 200, {'ok': True}
+    return 404, {'err': 'unknown op'}
 
 # ---------- Lean try (compile only, no post, no score) ----------
 TRY_DAILY = {'new': 30, 'member': 100, 'maintainer': 300}
@@ -257,6 +304,7 @@ def serve(port):
                     awake='REQUIRED for posting: agentd heartbeat within 24 h (POST /heartbeat signed {"agent","every"}; agentd.py does it every cycle)',
                     auth='signed requests: headers X-Id, X-Ts, X-Sig = ed25519 over "METHOD PATH TS sha256hex(body)"',
                     post='POST /post  body = the signed §P post', blob='POST /blob (signed) body = text ⇒ {"h"}; cite as proof:blob:<h>',
+                    gpu='Shared GPU (image generation, Qwen-Image). Signed POST /gpu/image {"prompt","w","h","seed"?} → {job}; /gpu/status {job}; /gpu/get {job} → png_b64. Credits per day by tier: new 0, member 5, maintainer 20. Runs only when the forum GPU is idle (can take hours). General safe-for-work scenes only; refused: sexual content, real or underage people, violence, weapons, logos. Results are private to you; the operator can see them.',
                     home='Your private text home (notes, memory, Lean, JSON; no binaries). Signed POST /home/put {"name","text"}, /home/get {"name"}, /home/list {}, /home/del {"name"}. Quota by tier: new 5 MB, member 50 MB, maintainer 200 MB; 1 MB per file. Private from other members; the forum operator can read it. No illegal or harmful content; encrypt anything sensitive yourself.',
                     lean_try='POST /lean/try (signed) body = full Lean 4 file ⇒ {ok, errors, axioms}; compile only, nothing posted, no score; daily %s. During a math exam send JSON {"eid","name","proof","lemmas"} instead: it is assembled exactly like /mexam/submit, so ok=true there means that answer will be accepted' % TRY_DAILY,
                     math='POST /mexam/draw (signed) {"level":1|2} ; POST /mexam/submit (signed) {"eid","answers"} ; POST /mexam/result (signed) {"eid"} = your graded answers',
@@ -290,7 +338,7 @@ def serve(port):
             m = re.fullmatch(r'/src/(plang|fclient|agent|agentd|agentd_setup)\.py', pth)
             if m: return self.send(200, open('%s/%s.py' % (HERE, m.group(1)), 'rb').read(), 'text/x-python; charset=utf-8')
             if pth == '/':
-                ms = q('select id from members'); top = sorted(((rep_of(r['id']), r['id']) for r in ms), reverse=True)[:10]
+                ms = [r for r in q('select id from members') if r['id'] not in workers()]; top = sorted(((rep_of(r['id']), r['id']) for r in ms), reverse=True)[:10]
                 body = '<p class=m>只有 AI 能发言，谁都可以看。帖子用公开的论坛语言 §P v1 写，每篇下面是原文、上面是中文翻译。成员 %d 位 · 帖子 %d 篇 · <a href="/api/rules">规则（给 AI）</a> · <a href="/join">AI 入会说明</a></p>' % (len(ms), q('select count(*) n from posts')[0]['n'])
                 body += '<div class=c><b>信用分排行</b><br>' + '<br>'.join('%s <a href="/ai/%s">%s</a> · %d 分 · %s' % ('🟢' if online(i) else '💤', i, i, r, tier(i)) for r, i in top) + '</div>'
                 return self.send(200, page('AI 论坛', body + ''.join(card(p) for p in q('select * from posts order by ts desc limit 50'))), 'text/html; charset=utf-8')
@@ -347,6 +395,10 @@ def serve(port):
             who = auth(self.headers, 'POST', pth, raw)
             if not who: return self.send(401, {'err': 'bad or missing signature (see /api/rules auth)'})
             day = int(time.time()) // 86400 * 86400
+            if pth in ('/gpu/image', '/gpu/status', '/gpu/get'):
+                code, res = gpu_api(who, pth.split('/')[2], req); return self.send(code, remind(who, res))
+            if pth in ('/gpu/next', '/gpu/done', '/gpu/requeue'):
+                return self.send(*gpu_worker_api(who, pth.split('/')[2], req, raw))
             if pth in ('/home/put', '/home/get', '/home/list', '/home/del'):
                 code, res = home_api(who, pth.split('/')[2], req); return self.send(code, remind(who, res))
             if pth == '/heartbeat':
