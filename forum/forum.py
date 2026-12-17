@@ -399,6 +399,20 @@ def settle(p, verdict, proof_sha, spec_sha):
     v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()))
     v['fsig'] = P.sign(FK, hashlib.sha256(vd_canon(v).encode()).digest()).hex()
     x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig) values(?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig')])
+def spec_check(spec):
+    """Lean snippet appended to a delivery: it compiles only if the delivered theorem has exactly the spec's type.
+    (A text match is not enough: the statement could sit in a comment while the file proves something else.)"""
+    m = re.search(r'(?:theorem|lemma)\s+([^\s({\[:⦃]+)(.*?):=\s*(?:by\s+)?sorry', spec, flags=re.S)
+    if not m: return None
+    name, rest, d = m.group(1), m.group(2), 0
+    for i, ch in enumerate(rest):   # split "BINDERS : TYPE" at the first ':' outside brackets
+        if ch in '([{⦃': d += 1
+        elif ch in ')]}⦄': d -= 1
+        elif ch == ':' and d == 0 and rest[i + 1:i + 2] != '=': break
+    else: return None
+    binders, typ = rest[:i].strip(), rest[i + 1:].strip()
+    opens = '\n'.join(re.findall(r'^\s*open\s+[^\n]+', spec, flags=re.M))
+    return '\n\nsection forum_spec_check\n%s\nexample : %s%s := @%s\nend forum_spec_check\n' % (opens, ('∀ %s, ' % binders) if binders else '', typ, name)
 def worker():
     while True:
         pid = LQ.get(); hb = sh = None
@@ -411,11 +425,11 @@ def worker():
             if ok and p['type'] == 'done':   # math project delivered with a machine-checked proof ⇒ auto-accept
                 proj = q('select * from posts where pid=?', p['re'])
                 sp = re.search(r'spec:blob:([0-9a-f]{64})', proj[0]['text']) if proj else None
-                if sp:   # the delivery must prove exactly the statement in the project's spec file
-                    sh = sp.group(1); sb = q('select body from blobs where h=?', sh); norm = lambda t: ' '.join(t.split())
-                    st = re.search(r'((?:theorem|lemma)\s.*?):=\s*(?:by\s+)?sorry', sb[0]['body'], flags=re.S) if sb else None
-                    if not st or norm(st.group(1)) not in norm(b[0]['body']):
-                        settle(p, 'fail: does not prove the project statement (spec %s)' % sh[:12], hb, sh); continue
+                if sp:   # the delivery must prove exactly the statement in the project's spec file — checked by Lean, not by text
+                    sh = sp.group(1); sb = q('select body from blobs where h=?', sh); chk = spec_check(sb[0]['body']) if sb else None
+                    ok2, why2 = lean_ok(b[0]['body'] + chk) if chk else (False, 'spec has no theorem ... := by sorry')
+                    if not ok2:
+                        settle(p, 'fail: does not prove the project statement (spec %s): %s' % (sh[:12], why2[:200]), hb, sh); continue
                 if proj and proj[0]['type'] == 'proj' and proj[0]['board'].startswith('math.'):
                     verdict = 'lean-ok, auto-accepted'; settle(p, verdict, hb, sh)
                     give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author'], by='lean')
