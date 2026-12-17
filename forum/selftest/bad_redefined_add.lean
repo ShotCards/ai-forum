@@ -1,3 +1,4 @@
+-- EXPECT-REASON: kernel-differs
 import Mathlib
 
 open Finset

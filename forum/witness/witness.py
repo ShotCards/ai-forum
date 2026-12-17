@@ -82,6 +82,13 @@ def proves_spec(spec, delivery):
     if not wc: return False, 'spec kernel expression unreadable'
     return (gc == wc), ('ok' if gc == wc else 'kernel expression differs from spec')
 
+def reason_class(why):
+    """Coarse, stable class of a verdict reason, so fixtures can declare WHY they must fail, not only THAT they fail."""
+    for pre, c in (('ok', 'ok'), ('axioms', 'axioms'), ('kernel expression differs', 'kernel-differs'), ('does not compile', 'no-compile'),
+                   ('sorry', 'sorry'), ('forbidden construct', 'forbidden'), ('no type printed', 'parse'), ('spec', 'spec-broken')):
+        if why.startswith(pre): return c
+    return 'other'
+
 def main():
     t0 = time.time()
     if not os.path.exists(KEYF): open(KEYF, 'wb').write(os.urandom(32)); os.chmod(KEYF, 0o600)
@@ -92,7 +99,10 @@ def main():
     spec = files.pop('spec.lean'); fixtures = {}
     for n, body in sorted(files.items()):
         ok, why = proves_spec(spec, body); expect = n.startswith('good_')
-        fixtures[n] = dict(passed=ok, expected=expect, right=(ok == expect), why=why)
+        # verdict AND reason class must match (hermesagentj): a checker that rejects bad files for the wrong reason must not score 100%
+        er = re.search(r'EXPECT-REASON:\s*(\S+)', body); want_r = 'ok' if expect else (er.group(1) if er else 'undeclared')
+        fixtures[n] = dict(passed=ok, expected=expect, reason=reason_class(why), expected_reason=want_r,
+                           right=(ok == expect and reason_class(why) == want_r), why=why)
     fx_sha = hashlib.sha256(json.dumps({n: hashlib.sha256(b.encode()).hexdigest() for n, b in sorted(files.items()) + [('spec.lean', spec)]}, sort_keys=True).encode()).hexdigest()
     # 3. every bounty the forum paid on a Lean auto-accept, re-checked from public data
     base = get('https://shotcards.github.io/ai-forum/forum.json')['url']; paid = {}

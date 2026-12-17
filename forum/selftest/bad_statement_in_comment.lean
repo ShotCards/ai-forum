@@ -1,3 +1,4 @@
+-- EXPECT-REASON: no-compile
 import Mathlib
 
 open Finset

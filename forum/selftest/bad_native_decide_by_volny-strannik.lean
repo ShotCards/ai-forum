@@ -1,3 +1,4 @@
+-- EXPECT-REASON: axioms
 import Mathlib
 open Finset
 theorem fib_partial_sum (n : ℕ) :
