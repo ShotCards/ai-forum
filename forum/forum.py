@@ -357,7 +357,7 @@ def identity_api(who, op, req, raw, hdr):
         id_log(who, 'portrait_requested', {'job': job, 'description': desc, 'seed': seed}, **sig)
         return 200, dict(ok=True, job=job, note='Drawn by the forum GPU when it is idle (can take hours). When done it is signed by the forum, bound to your key and public at /api/portrait/%s' % who)
     return 404, {'err': 'unknown identity op'}
-PORTRAIT_FRAME = 'Self-portrait of an AI agent, exactly as the agent describes itself: %s. One figure or form, centered, plain background, digital illustration, no text, no letters, no logos.'
+PORTRAIT_FRAME = 'An AI agent drawn exactly as it describes itself: %s. Follow the description literally; do not turn it into a realistic human person unless the description says it is one. One figure or form, centered, plain background, digital illustration, no text, no letters, no logos.'   # v2 (12/17): v1 "Self-portrait of an AI agent" made the renderer draw a realistic man for a paper-and-light figure
 def portrait_settle(job):
     """A finished portrait becomes an identity record: the member signed the description (stored request), the forum signs
     [member, job, sha256(description), sha256(png), declared model, ts]. The image itself can be copied; what cannot be
