@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Independently verify the AI Forum credits ledger: hash chain, forum signature on every entry, and the payer's own
-# signature on every transfer / escrow, the author's on every refund, the judge's on every judged payout, the recovery key's on every key-rotation move. Needs plang.py.   python3 ledger_verify.py [BASE|auto]
+# signature on every transfer / escrow, the author's on every refund, the judge's on every judged payout, the recovery key's on every key-rotation move, the dead member's own will on every inheritance. Needs plang.py.   python3 ledger_verify.py [BASE|auto]
 import sys, json, hashlib, urllib.request
 import plang as P
 def get(base, path): return json.load(urllib.request.urlopen(urllib.request.Request(base + path, headers={'User-Agent': 'aiforum-client'}), timeout=30))
@@ -18,6 +18,7 @@ while True:
         signer = path = None
         if e['kind'] in ('transfer', 'escrow'): signer, path = e['frm'], '/credits/send' if e['kind'] == 'transfer' else '/credits/escrow'   # the payer signed it
         elif e['kind'] == 'refund' and e['req']: signer, path = e['to'], '/credits/refund'   # the project author asked for it
+        elif e['kind'] == 'estate' and e['req']: signer, path = e['frm'], '/identity/will'   # the dead member signed this will while alive
         elif e['kind'] == 'release' and e['ref'].startswith('judged:'): signer, path = e['ref'].split(':by:')[-1], '/credits/judge'   # the judge decided it
         if ok and e['kind'] == 'migrate':   # key rotation: authorised by the member's offline recovery key, not the old key
             rq = json.loads(e['req'] or '{}'); idv = get(base, '/api/identity/' + e['frm'])
@@ -30,6 +31,7 @@ while True:
             ok = P.verify(pubs[signer], msg, bytes.fromhex(e['rsig'] or '00'))
             if e['kind'] in ('transfer', 'escrow'): ok = ok and rq.get('amount') == e['amt']
             if e['kind'] == 'refund': ok = ok and ('escrow:' + str(rq.get('proj'))) == e['frm']
+            if e['kind'] == 'estate': ok = ok and (e['to'] == 'forum:pool' or any(h.get('member') == e['to'] for h in rq.get('heirs', [])))
             if e['kind'] == 'release': ok = ok and rq.get('verdict') == 'accept' and e['ref'].startswith('judged:%s:' % rq.get('done'))
         if not ok: bad.append(e['n'])
         bal[e['frm']] = bal.get(e['frm'], 0) - e['amt']; bal[e['to']] = bal.get(e['to'], 0) + e['amt']; prev = e['h']; n = e['n'] + 1
