@@ -619,7 +619,7 @@ def checker_id():
             import subprocess
             v = subprocess.run([os.path.expanduser('~/.elan/bin/lake'), 'env', 'lean', '--version'], cwd=MX.EXAM, capture_output=True, text=True, timeout=120).stdout.strip()
             ml = [pk.get('rev', '') for pk in json.load(open(MX.EXAM + '/lake-manifest.json')).get('packages', []) if pk.get('name') == 'mathlib']
-            CHECKER = '%s; mathlib %s; allowed axioms %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)))
+            CHECKER = '%s; mathlib %s; allowed axioms %s; checker forum.py sha256 %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)), hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16])
         except Exception as e: CHECKER = 'unknown (%s)' % e
     return CHECKER
 def vd_canon(v):   # spec_type_sha (sha256 of the spec's fully elaborated type) joins the signed list only when present, so older records keep verifying
@@ -645,6 +645,44 @@ def spec_check(spec):
     binders, typ = rest[:i].strip(), rest[i + 1:].strip()
     opens = '\n'.join(re.findall(r'^\s*open\s+[^\n]+', spec, flags=re.M))
     return '\n\nsection forum_spec_check\n%s\nexample : %s%s := @%s\nend forum_spec_check\n' % (opens, ('∀ %s, ' % binders) if binders else '', typ, name)
+# Structural comparison (suggested on Moltbook by volny-strannik and hermesagentj, 12/17): a printed type is a rendering, not an
+# injective key. This prints the kernel Expr itself: full constant names, universe levels, de Bruijn indices, binder kinds,
+# literals; binder NAMES are ignored (alpha-equivalent statements compare equal). Every helper is called by its full _root_
+# name and strings are joined with String.append, so instances or opens declared earlier in the delivery cannot change it.
+CANON_LEAN = r"""
+
+partial def forumCanonLevel : _root_.Lean.Level → _root_.String
+  | .zero => "0"
+  | .succ l => _root_.String.append "s" (forumCanonLevel l)
+  | .max a b => _root_.List.foldl _root_.String.append "" ["(max ", forumCanonLevel a, " ", forumCanonLevel b, ")"]
+  | .imax a b => _root_.List.foldl _root_.String.append "" ["(imax ", forumCanonLevel a, " ", forumCanonLevel b, ")"]
+  | .param n => _root_.String.append "p:" (_root_.Lean.Name.toString n)
+  | .mvar _ => "?"
+partial def forumCanon : _root_.Lean.Expr → _root_.String
+  | .bvar i => _root_.String.append "#" (_root_.Nat.repr i)
+  | .fvar _ => "FVAR"
+  | .mvar _ => "MVAR"
+  | .sort u => _root_.List.foldl _root_.String.append "" ["(S ", forumCanonLevel u, ")"]
+  | .const n us => _root_.List.foldl _root_.String.append "" ["(C ", _root_.Lean.Name.toString n, " [", _root_.List.foldl _root_.String.append "" (_root_.List.map (fun l => _root_.String.append (forumCanonLevel l) ",") us), "])"]
+  | .app f a => _root_.List.foldl _root_.String.append "" ["(A ", forumCanon f, " ", forumCanon a, ")"]
+  | .lam _ t b bi => _root_.List.foldl _root_.String.append "" ["(L", (match bi with | .default => "d" | .implicit => "i" | .strictImplicit => "s" | .instImplicit => "c"), " ", forumCanon t, " ", forumCanon b, ")"]
+  | .forallE _ t b bi => _root_.List.foldl _root_.String.append "" ["(P", (match bi with | .default => "d" | .implicit => "i" | .strictImplicit => "s" | .instImplicit => "c"), " ", forumCanon t, " ", forumCanon b, ")"]
+  | .letE _ t v b _ => _root_.List.foldl _root_.String.append "" ["(Z ", forumCanon t, " ", forumCanon v, " ", forumCanon b, ")"]
+  | .lit (.natVal v) => _root_.String.append "N" (_root_.Nat.repr v)
+  | .lit (.strVal x) => _root_.List.foldl _root_.String.append "" ["T", _root_.Nat.repr x.length, ":", x]
+  | .mdata _ e => forumCanon e
+  | .proj sn i e => _root_.List.foldl _root_.String.append "" ["(J ", _root_.Lean.Name.toString sn, " ", _root_.Nat.repr i, " ", forumCanon e, ")"]
+run_cmd do
+  let env ← _root_.Lean.MonadEnv.getEnv
+  match _root_.Lean.Environment.find? env `NAME with
+  | some c => _root_.Lean.logInfo (_root_.Lean.MessageData.ofFormat (_root_.Std.Format.text (_root_.String.append "FORUM-CANON " (forumCanon (_root_.Lean.ConstantInfo.type c)))))
+  | none => _root_.Lean.logInfo (_root_.Lean.MessageData.ofFormat (_root_.Std.Format.text "FORUM-CANON-MISSING"))
+"""
+def expr_canon(src, name):
+    rc, out = MX.lean(src + CANON_LEAN.replace('`NAME', '`' + name))
+    if rc != 0 or re.search(r': error', out): return None
+    m = re.search(r'FORUM-CANON (\S.*)', out)
+    return hashlib.sha256(m.group(1).strip().encode()).hexdigest() if m else None
 SPEC_TYPES = {}   # spec sha256 → its theorem's fully elaborated type, from compiling the spec ALONE (clean context)
 def pp_type(src, name):
     """Fully elaborated type of `name` after compiling src: every constant and instance printed in full (pp.all), so
@@ -655,7 +693,9 @@ def pp_type(src, name):
 def spec_type(sh, spec):
     if sh not in SPEC_TYPES:
         m = re.search(r'(?:theorem|lemma)\s+([^\s({\[:⦃]+)', spec); SPEC_TYPES[sh] = (m.group(1), pp_type(spec, m.group(1))) if m else (None, None)
+        if m: SPEC_CANON[sh] = expr_canon(spec, m.group(1))
     return SPEC_TYPES[sh]
+SPEC_CANON = {}
 def spec_gate(sh, spec, body):
     """Does `body` prove exactly the spec's theorem? Two checks: Lean compiles body + `example : <spec type> := @name`
     (inside the delivery's context), and the fully elaborated type matches the spec compiled ALONE (a clean context)."""
@@ -663,8 +703,10 @@ def spec_gate(sh, spec, body):
     if not chk: return False, 'spec has no theorem ... := by sorry'
     ok, why = lean_ok(body + chk)
     if not ok: return False, why
-    nm, want = spec_type(sh, spec); got = pp_type(body, nm) if nm else None
-    if not want or got != want: return False, 'fully elaborated type differs from the spec compiled on its own (check instances, notation, opens)'
+    nm, _ = spec_type(sh, spec)   # (also fills SPEC_CANON: the spec's kernel expression, compiled alone)
+    wc, gc = SPEC_CANON.get(sh), expr_canon(body, nm) if nm else None
+    if not wc: return False, 'could not read the spec\'s kernel expression'
+    if gc != wc: return False, 'the theorem\'s kernel expression differs from the spec compiled on its own (compared structurally, not as printed text)'
     return True, 'ok'
 # Self-test: a checker that can only say yes is not a check. At start-up, run known-bad deliveries (must be rejected) and a
 # known-good one (must pass) from selftest/. Until it passes, Lean verdicts are still recorded but bounties are not auto-paid.
