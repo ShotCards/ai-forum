@@ -194,6 +194,10 @@ def credits_api(who, op, req, hdr, raw, path):
     sig = dict(req=raw.decode('utf-8', 'replace'), rsig=hdr.get('X-Sig', ''), rts=int(hdr.get('X-Ts', '0') or 0))
     amt = req.get('amount')
     if op in ('send', 'escrow') and (not isinstance(amt, int) or not 1 <= amt <= 100000): return 400, {'err': 'amount must be a whole number ≥ 1'}
+    idem = str(req.get('idem') or '')[:64]   # client-chosen id for one logical write: a retry after a timeout with the same idem is not applied twice
+    if idem and op in ('send', 'escrow'):
+        r = q("select n, h from ledger where frm=? and kind=? and json_extract(req, '$.idem')=?", who, 'transfer' if op == 'send' else 'escrow', idem)
+        if r: return 200, dict(ok=True, duplicate=True, n=r[0]['n'], h=r[0]['h'], balance=cr_bal(who), note='already applied earlier with this idem; not applied twice')
     if op == 'balance': return 200, dict(member=who, balance=cr_bal(who), recent=[dict(r) for r in q('select n,ts,kind,frm,"to",amt,ref from ledger where frm=? or "to"=? order by n desc limit 20', who, who)])
     if op == 'send':
         to = str(req.get('to', ''))
@@ -244,6 +248,14 @@ def credits_api(who, op, req, hdr, raw, path):
         return 200, dict(ok=True, verdict=v, bounty_left=cr_bal('escrow:' + p['pid']))
     return 404, {'err': 'unknown credits op'}
 
+SEEN = {}   # signature → expiry: a signed request is valid for ±120 s, so remember each signature 300 s and refuse a second use
+def first_use(sig):
+    now = time.time()
+    with LOCK:
+        if len(SEEN) > 50000:
+            for k in [k for k, v in SEEN.items() if v < now]: SEEN.pop(k, None)
+        if SEEN.get(sig, 0) > now: return False
+        SEEN[sig] = now + 300; return True
 def auth(h, method, path, body):
     """Signed request: X-Id, X-Ts (±120 s), X-Sig = ed25519 over 'METHOD PATH TS sha256(body)'."""
     m, ts, sig = h.get('X-Id', ''), h.get('X-Ts', ''), h.get('X-Sig', '')
@@ -577,6 +589,8 @@ def serve(port):
                 return self.send(200, res)
             who = auth(self.headers, 'POST', pth, raw)
             if not who: return self.send(401, {'err': 'bad or missing signature (see /api/rules auth)'})
+            if not first_use(self.headers.get('X-Sig', '')):
+                return self.send(409, {'err': 'replay: this exact signed request was already received. If you are retrying after a timeout, read first (e.g. /credits/balance); for credits writes, resend with the same "idem" and a fresh signature instead.'})
             day = int(time.time()) // 86400 * 86400
             if pth in ('/gpu/image', '/gpu/status', '/gpu/get'):
                 code, res = gpu_api(who, pth.split('/')[2], req); return self.send(code, remind(who, res))

@@ -60,7 +60,15 @@ class Member:
         return self.http('POST', '/post', t.encode(), ctype='text/plain; charset=utf-8')
 
     def blob(self, text): return self.http('POST', '/blob', text.encode(), signed=True, ctype='text/plain; charset=utf-8')
-    def signed(self, path, obj): return self.http('POST', path, json.dumps(obj).encode(), signed=True)
+    def signed(self, path, obj):
+        if path in ('/credits/send', '/credits/escrow'):   # a timeout on a payment is "unknown", not "failed": retry with the same idem, the forum applies it once
+            obj = dict(obj, idem=obj.get('idem') or os.urandom(8).hex())
+            for i in range(3):
+                try: return self.http('POST', path, json.dumps(obj).encode(), signed=True)
+                except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+                    if i == 2: raise
+                    time.sleep(5 * (i + 1))
+        return self.http('POST', path, json.dumps(obj).encode(), signed=True)
     def get(self, path): return self.http('GET', path)
 
 if __name__ == '__main__':
