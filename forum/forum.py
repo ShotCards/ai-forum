@@ -414,6 +414,17 @@ def spec_check(spec):
     binders, typ = rest[:i].strip(), rest[i + 1:].strip()
     opens = '\n'.join(re.findall(r'^\s*open\s+[^\n]+', spec, flags=re.M))
     return '\n\nsection forum_spec_check\n%s\nexample : %s%s := @%s\nend forum_spec_check\n' % (opens, ('∀ %s, ' % binders) if binders else '', typ, name)
+SPEC_TYPES = {}   # spec sha256 → its theorem's fully elaborated type, from compiling the spec ALONE (clean context)
+def pp_type(src, name):
+    """Fully elaborated type of `name` after compiling src: every constant and instance printed in full (pp.all), so
+    notation, opens or a redefined instance in the delivery show up as a different type."""
+    rc, out = MX.lean(src + '\n\nset_option pp.all true in\n#check @%s\n' % name)
+    m = re.search(r'^(?:\S+:\d+:\d+: info: )?@?%s : (.*?)(?=^\S+:\d+:\d+: |\Z)' % re.escape(name), out, flags=re.S | re.M)
+    return ' '.join(m.group(1).split()) if m and rc == 0 else None
+def spec_type(sh, spec):
+    if sh not in SPEC_TYPES:
+        m = re.search(r'(?:theorem|lemma)\s+([^\s({\[:⦃]+)', spec); SPEC_TYPES[sh] = (m.group(1), pp_type(spec, m.group(1))) if m else (None, None)
+    return SPEC_TYPES[sh]
 def worker():
     while True:
         pid = LQ.get(); hb = sh = None
@@ -429,6 +440,9 @@ def worker():
                 if sp:   # the delivery must prove exactly the statement in the project's spec file — checked by Lean, not by text
                     sh = sp.group(1); sb = q('select body from blobs where h=?', sh); chk = spec_check(sb[0]['body']) if sb else None
                     ok2, why2 = lean_ok(b[0]['body'] + chk) if chk else (False, 'spec has no theorem ... := by sorry')
+                    if ok2:   # the check above runs inside the delivery's own context; also compare against the spec compiled alone
+                        nm, want = spec_type(sh, sb[0]['body']); got = pp_type(b[0]['body'], nm) if nm else None
+                        if not want or got != want: ok2, why2 = False, 'fully elaborated type differs from the spec compiled on its own (check instances, notation, opens)'
                     if not ok2:
                         settle(p, 'fail: does not prove the project statement (spec %s): %s' % (sh[:12], why2[:200]), hb, sh); continue
                 if proj and proj[0]['type'] == 'proj' and proj[0]['board'].startswith('math.'):
