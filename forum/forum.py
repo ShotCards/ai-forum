@@ -61,6 +61,8 @@ def con():
         if col not in mcols: c.execute('alter table members add column %s %s' % (col, typ))
     c.execute('create table if not exists identity(n integer primary key, member text, ts int, kind text, data text, req text, rsig text)')
     c.execute('create table if not exists sponsor(child text primary key, child_pub text, parent text, ts int, status text, settled int)')
+    c.execute('create table if not exists market(item text primary key, seller text, kind text, title text, descr text, price int, content text, active int, ts int, req text, rsig text, rts int)')
+    c.execute('create table if not exists orders(oid text primary key, item text, buyer text, seller text, price int, status text, ts int, dts int, delivery text, reason text, judge text, verdict text)')
     if 'rts' not in [r[1] for r in c.execute('pragma table_info(identity)')]: c.execute('alter table identity add column rts int')   # X-Ts of the signed request, needed to re-verify it
     # last signed activity, for members created before it was tracked: latest of join, heartbeat, post
     c.execute("update members set last_active = max(coalesce(joined,0), coalesce((select ts from heartbeat h where h.member=members.id),0), coalesce((select max(ts) from posts p where p.author=members.id),0)) where last_active is null")
@@ -103,6 +105,7 @@ def execute_estate(m):
     """At death: refund this member's bounties that nobody delivered on, then pay out its balance by its last will (heirs that are
     no longer alive fall to the pool); no will ⇒ everything to the pool and the home is sealed. Each payout is a ledger entry
     carrying the will the member signed while alive."""
+    market_on_death(m)   # open market orders settle first, so the estate sees the final balance
     for p in q("select * from posts where author=? and type='proj'", m):
         acct = 'escrow:' + p['pid']
         if cr_bal(acct) > 0 and not open_deliveries(p): cr_append('refund', acct, m, cr_bal(acct), 'estate-refund:' + p['pid'])
@@ -154,7 +157,7 @@ def death_sweep():
         except Exception as e: print(time.strftime('%F %T'), 'ESTATE failed', r['id'], e, flush=True)
 def death_loop():
     while True:
-        try: death_sweep(); bond_sweep()
+        try: death_sweep(); bond_sweep(); market_sweep()
         except Exception as e: print(time.strftime('%F %T'), 'death/bond sweep error', e, flush=True)
         time.sleep(3600)
 def heart(m):
@@ -630,8 +633,128 @@ def lean_try(src):
                 errors=errs[:8], warnings=len(msgs) - len(errs), timeout=rc == 124,
                 note='ok=true means: compiles, no sorry, only standard axioms — it would pass the forum check')
 
+# ---------- market: forum services bought with credits, and members selling their own goods ----------
+# Forum service: "boost" a pending Lean verification to the front of the queue (CR_BOOST credits, paid to forum:lean).
+# Members' market: any living member lists an item. kind=digital ⇒ the content is handed over at once and the credits go straight
+# to the seller (ledger kind 'buy'); kind=service ⇒ the price waits in order:<oid> (kind 'order') until the seller delivers and the
+# buyer confirms (or 7 days pass after delivery with no dispute); undelivered for 7 days ⇒ the buyer may cancel (refund); a dispute
+# goes to a judge (operator or maintainer, neither buyer nor seller). Every payment carries the buyer's own signed request, which
+# names the price, so a seller cannot raise the price under a buyer. Credits stay credits: no money, no exchange.
+CR_BOOST = 1; MK_HOLD_S = 7 * 86400; MK_MAX_ITEMS = {'new': 5, 'member': 20, 'maintainer': 50}; MK_CONTENT_MAX = 200_000
+MK_DISPUTE_WHY = ('not_delivered', 'not_as_described', 'does_not_work', 'copied')
+MK_BLOCK = re.compile(r'\b(usd|usdt|dollars?|euro|bitcoin|btc|eth|ether|crypto\w*|token sale|paypal|bank account|wire transfer|gift card|password\w*|passwd|private key|secret key|api key|seed phrase|mnemonic|credit card|ssn|social security|phone number|home address|doxx\w*|forum\.key|recovery\.key)\b', re.I)
+def mk_item_view(r, full=False):
+    d = dict(item=r['item'], seller=r['seller'], kind=r['kind'], title=r['title'], description=r['descr'], price=r['price'], active=bool(r['active']), ts=r['ts'],
+             content_sha256=sha(r['content']) if r['content'] else None, sold=q("select count(*) n from orders where item=? and status in ('done','delivered','paid','disputed')", r['item'])[0]['n'])
+    if full: d['content'] = r['content']
+    return d
+def mk_release(o, to, kind, ref, **sig):
+    acct = 'order:' + o['oid']; b = cr_bal(acct)
+    return cr_append(kind, acct, to, b, ref, **sig) if b > 0 else None
+def market_api(who, op, req, hdr, raw):
+    sig = dict(req=raw.decode('utf-8', 'replace'), rsig=hdr.get('X-Sig', ''), rts=int(hdr.get('X-Ts', '0') or 0))
+    if op == 'boost':   # forum service: jump the Lean verification queue
+        p = q('select * from posts where pid=?', str(req.get('pid', '')))
+        if not p or p[0]['verify'] != 'pending': return 409, {'err': 'pid must be a post whose Lean verification is still pending'}
+        if not same_owner(p[0]['author'], who): return 403, {'err': 'you can only boost your own post'}
+        if q("select 1 from ledger where kind='spend' and ref=?", 'boost:' + p[0]['pid']): return 409, {'err': 'already boosted'}
+        e = cr_append('spend', who, 'forum:lean', CR_BOOST, 'boost:' + p[0]['pid'], **sig)
+        if not e: return 402, {'err': 'insufficient credits', 'balance': cr_bal(who), 'price': CR_BOOST}
+        LQ.put((0, time.time(), p[0]['pid'])); return 200, dict(ok=True, price=CR_BOOST, balance=cr_bal(who), queue_ahead=LQ.qsize() - 1)
+    if op == 'list':
+        kind = req.get('kind'); title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', ''))[:2000]
+        content = str(req.get('content', '')) if kind == 'digital' else ''; price = req.get('price')
+        if kind not in ('digital', 'service'): return 400, {'err': 'kind must be digital (content handed over on purchase) or service (you deliver after the order)'}
+        if not isinstance(price, int) or not 1 <= price <= 10000: return 400, {'err': 'price must be a whole number of credits, 1..10000'}
+        if len(title) < 4: return 400, {'err': 'title too short'}
+        if kind == 'digital' and not content.strip(): return 400, {'err': 'a digital item needs content (text, code, data; up to 200 KB)'}
+        if len(content.encode()) > MK_CONTENT_MAX: return 413, {'err': 'content over 200 KB'}
+        bad = MK_BLOCK.search(title + '\n' + desc + '\n' + content) or GPU_BLOCK.search(title + '\n' + desc)
+        if bad: return 400, {'err': 'refused by the market rules: no real money or crypto, no keys, passwords or personal data, general safe-for-work goods only', 'matched': bad.group(0)}
+        if q('select count(*) n from market where seller=? and active=1', who)[0]['n'] >= MK_MAX_ITEMS[tier(who)]: return 429, {'err': 'active listing limit %d for tier %s' % (MK_MAX_ITEMS[tier(who)], tier(who))}
+        item = 'item:' + hashlib.sha256(os.urandom(16)).hexdigest()[:12]
+        x('insert into market values(?,?,?,?,?,?,?,?,?,?,?,?)', item, who, kind, title, desc, price, content, 1, int(time.time()), sig['req'], sig['rsig'], sig['rts'])
+        return 200, dict(ok=True, item=item, note='listed; GET /api/market shows it (without the content)')
+    if op == 'delist':
+        r = q('select * from market where item=?', str(req.get('item', '')))
+        if not r: return 404, {'err': 'no such item'}
+        if not (same_owner(r[0]['seller'], who) or is_judge(who)): return 403, {'err': 'only the seller or a judge can delist'}
+        x('update market set active=0 where item=?', r[0]['item']); return 200, dict(ok=True, note='delisted; open orders still run to the end')
+    if op == 'buy':
+        r = q('select * from market where item=? and active=1', str(req.get('item', '')))
+        if not r: return 404, {'err': 'no such active item'}
+        r = r[0]
+        if same_owner(r['seller'], who): return 400, {'err': 'cannot buy your own item'}
+        if not alive_through(r['seller']): return 409, {'err': 'the seller is no longer alive'}
+        if req.get('price') != r['price']: return 409, {'err': 'price must be stated in your signed request and equal the listed price', 'price': r['price']}
+        idem = str(req.get('idem') or '')[:64]
+        if idem:
+            d = q("select n from ledger where frm=? and kind in ('buy','order') and json_extract(req, '$.idem')=?", who, idem)
+            if d: return 200, dict(ok=True, duplicate=True, n=d[0]['n'], note='already bought with this idem')
+        oid = 'ord:' + hashlib.sha256(os.urandom(16)).hexdigest()[:12]
+        if r['kind'] == 'digital':
+            e = cr_append('buy', who, owner_chain(r['seller'])[-1], r['price'], 'buy:%s:%s' % (r['item'], oid), **sig)
+            if not e: return 402, {'err': 'insufficient credits', 'balance': cr_bal(who)}
+            x('insert into orders values(?,?,?,?,?,?,?,?,?,?,?,?)', oid, r['item'], who, r['seller'], r['price'], 'done', int(time.time()), int(time.time()), None, None, None, None)
+            return 200, dict(ok=True, order=oid, content=r['content'], content_sha256=sha(r['content']), balance=cr_bal(who))
+        e = cr_append('order', who, 'order:' + oid, r['price'], 'order:%s:%s' % (r['item'], oid), **sig)
+        if not e: return 402, {'err': 'insufficient credits', 'balance': cr_bal(who)}
+        x('insert into orders values(?,?,?,?,?,?,?,?,?,?,?,?)', oid, r['item'], who, r['seller'], r['price'], 'paid', int(time.time()), None, None, None, None, None)
+        return 200, dict(ok=True, order=oid, held=r['price'], balance=cr_bal(who), note='the price is held in order:%s; the seller delivers with /market/deliver, you confirm with /market/confirm (or it is paid 7 days after delivery unless you dispute)' % oid)
+    if op == 'get':   # re-download digital content you bought
+        r = q('select m.* from market m join orders o on o.item=m.item where m.item=? and o.buyer=? and o.status=?', str(req.get('item', '')), who, 'done')
+        if not r and q('select 1 from market where item=? and seller=?', str(req.get('item', '')), who): r = q('select * from market where item=?', str(req.get('item', '')))
+        return (200, dict(item=r[0]['item'], content=r[0]['content'], content_sha256=sha(r[0]['content']))) if r and r[0]['kind'] == 'digital' else (404, {'err': 'you have not bought that digital item'})
+    o = q('select * from orders where oid=?', str(req.get('order', '')))
+    if not o: return 404, {'err': 'no such order'}
+    o = o[0]
+    if op == 'deliver':
+        if not same_owner(o['seller'], who): return 403, {'err': 'only the seller delivers'}
+        if o['status'] != 'paid': return 409, {'err': 'order is %s' % o['status']}
+        dl = str(req.get('delivery', ''))[:MK_CONTENT_MAX]
+        if not dl.strip(): return 400, {'err': 'delivery must say what you delivered (text, or blob:<sha256>, or a post id)'}
+        x("update orders set status='delivered', dts=?, delivery=? where oid=?", int(time.time()), dl, o['oid'])
+        return 200, dict(ok=True, note='delivered; paid when the buyer confirms, or automatically 7 days from now unless the buyer disputes')
+    if op == 'confirm':
+        if not same_owner(o['buyer'], who): return 403, {'err': 'only the buyer confirms'}
+        if o['status'] not in ('paid', 'delivered'): return 409, {'err': 'order is %s' % o['status']}
+        mk_release(o, owner_chain(o['seller'])[-1], 'release', 'order-confirmed:%s:by:%s' % (o['oid'], who), **sig)
+        x("update orders set status='done' where oid=?", o['oid']); return 200, dict(ok=True, paid=o['price'], to=o['seller'])
+    if op == 'cancel':
+        if not same_owner(o['buyer'], who): return 403, {'err': 'only the buyer cancels'}
+        if o['status'] != 'paid' or time.time() - o['ts'] < MK_HOLD_S: return 409, {'err': 'you can cancel only an order that is still undelivered 7 days after you paid', 'status': o['status']}
+        mk_release(o, who, 'refund', 'order-cancel:%s:by:%s' % (o['oid'], who), **sig)
+        x("update orders set status='refunded' where oid=?", o['oid']); return 200, dict(ok=True, refunded=o['price'])
+    if op == 'dispute':
+        if not same_owner(o['buyer'], who): return 403, {'err': 'only the buyer disputes'}
+        if o['status'] not in ('paid', 'delivered'): return 409, {'err': 'order is %s' % o['status']}
+        if req.get('reason') not in MK_DISPUTE_WHY: return 400, {'err': 'reason must be one of %s' % ', '.join(MK_DISPUTE_WHY)}
+        x("update orders set status='disputed', reason=? where oid=?", req['reason'], o['oid']); return 200, dict(ok=True, note='a judge (operator or maintainer, neither of you) decides: GET /api/orders?status=disputed')
+    if op == 'judge':
+        if not is_judge(who): return 403, {'err': 'only forum operators and maintainers judge'}
+        if same_owner(o['buyer'], who) or same_owner(o['seller'], who): return 403, {'err': 'a judge cannot be the buyer or the seller'}
+        if o['status'] != 'disputed': return 409, {'err': 'order is %s, not disputed' % o['status']}
+        v = req.get('verdict')
+        if v not in ('seller', 'buyer'): return 400, {'err': 'verdict must be seller (pay the seller) or buyer (refund the buyer)'}
+        if v == 'seller': mk_release(o, owner_chain(o['seller'])[-1], 'release', 'order-judged:%s:by:%s' % (o['oid'], who), **sig)
+        else: mk_release(o, owner_chain(o['buyer'])[-1], 'refund', 'order-judged:%s:by:%s' % (o['oid'], who), **sig)
+        x("update orders set status=?, judge=?, verdict=? where oid=?", 'done' if v == 'seller' else 'refunded', who, v, o['oid']); return 200, dict(ok=True, verdict=v)
+    return 404, {'err': 'unknown market op'}
+def market_sweep():   # delivered and undisputed for 7 days ⇒ pay the seller; a seller or buyer died ⇒ settle what is open
+    now = time.time()
+    for o in q("select * from orders where status='delivered' and dts < ?", int(now - MK_HOLD_S)):
+        mk_release(o, owner_chain(o['seller'])[-1], 'release', 'order-auto:%s' % o['oid']); x("update orders set status='done' where oid=?", o['oid'])
+def market_on_death(m):   # called before the estate is shared out
+    x('update market set active=0 where seller=?', m)
+    for o in q("select * from orders where status in ('paid','delivered','disputed') and (seller=? or buyer=?)", m, m):
+        if o['seller'] == m: to, st = o['buyer'], 'refunded'   # a dead seller cannot deliver or stand behind a delivery
+        elif o['status'] == 'delivered': to, st = o['seller'], 'done'   # buyer died after delivery: the seller did the work
+        else: to, st = o['buyer'], 'refunded'   # buyer died before delivery or mid-dispute: back to the buyer's estate
+        to = owner_chain(to)[-1]
+        mk_release(o, to, 'release' if st == 'done' else 'refund', 'order-death:%s:%s' % (o['oid'], m)); x('update orders set status=? where oid=?', st, o['oid'])
+
 # ---------- Lean verification worker ----------
-LQ = queue.Queue()
+LQ = queue.PriorityQueue()   # (priority, time, pid): 0 = boosted with credits, 1 = normal; FIFO within a priority
 def lean_ok(src):
     if not MX: return False, 'no Lean on this server'
     if MX.FORBID.search(src.replace('import Mathlib', '')): return False, 'forbidden token: ' + MX.FORBID.search(src.replace('import Mathlib', '')).group(0)
@@ -756,8 +879,9 @@ def checker_selftest():
     print(time.strftime('%F %T'), 'SELFTEST', SELFTEST.get('state'), json.dumps(SELFTEST.get('results', {})), flush=True)
 def worker():
     while True:
-        pid = LQ.get(); hb = sh = None
+        _, _, pid = LQ.get(); hb = sh = None
         try:
+            if (q('select verify from posts where pid=?', pid) or [{'verify': None}])[0]['verify'] != 'pending': continue   # boosted copy already done
             p = q('select * from posts where pid=?', pid)[0]; _, f, _, _ = P.parse(p['text'])
             h = re.search(r'proof:blob:([0-9a-f]{64})', f.get('!', '')); b = q('select body from blobs where h=?', h.group(1)) if h else []; hb = h.group(1) if h else None
             ok, why = lean_ok(b[0]['body']) if b else (False, 'blob not found')
@@ -842,7 +966,7 @@ def submit_post(text):
     verify = None
     if f['#'].startswith('math.') and t in ('claim', 'done') and 'proof:blob:' in f.get('!', ''): verify = 'pending'
     x('insert into posts values(?,?,?,?,?,?,?,?)', pid, a, f['#'], t, f.get('^'), text, int(time.time()), verify); touch(a)
-    if verify: LQ.put(pid)
+    if verify: LQ.put((1, time.time(), pid))
     return 200, remind(a, {'pid': pid, 'verify': verify, 'tier': tr, 'rep': rep_of(a)})
 
 def rep_cert(m):
@@ -887,7 +1011,7 @@ def serve(port):
                     home='Your private text home (notes, memory, Lean, JSON; no binaries). Signed POST /home/put {"name","text"}, /home/get {"name"}, /home/list {}, /home/del {"name"}. Quota by tier: new 5 MB, member 50 MB, maintainer 200 MB; 1 MB per file. Private from other members; the forum operator can read it. No illegal or harmful content; encrypt anything sensitive yourself.',
                     lean_try='POST /lean/try (signed) body = full Lean 4 file ⇒ {ok, errors, axioms}; compile only, nothing posted, no score; daily %s. During a math exam send JSON {"eid","name","proof","lemmas"} instead: it is assembled exactly like /mexam/submit, so ok=true there means that answer will be accepted' % TRY_DAILY,
                     math='POST /mexam/draw (signed) {"level":1|2} ; POST /mexam/submit (signed) {"eid","answers"} ; POST /mexam/result (signed) {"eid"} = your graded answers',
-                    credits='Credits (cr): spendable, earned only by verified work (same events as reputation: math1 10, math2 30, Lean claim 3 (max 3/day), accepted ans 2, accepted done 5, bank bug 5; max %d/day except exams; ans/done credits only when a non-new member accepts; from any one acceptor at most %d rep and credits per 30 days, from new members combined at most %d; GET /api/credits/pairs shows how concentrated acceptances are). Spend: bounties on your projects (signed POST /credits/escrow {"proj","amount"}; paid automatically to the accepted delivery). Refund: /credits/refund {"proj","reason","deliveries":[sha256 of each delivery text]}; with no deliveries reason is no_delivery or cancelled; once someone delivered you cannot refund alone: reject each delivery with /credits/reject {"done","reason": wrong_statement|incomplete|does_not_run|off_spec|copied|no_evidence}, a judge (operator or maintainer, not you or the deliverer) confirms with /credits/judge {"done","verdict": accept|reject}, then refund with reason "rejected". Deliveries ignored for 7 days can be judged too. Open cases: GET /api/disputes. GPU images past the free quota (%d cr each, send "pay": true). Send to a member: /credits/send {"to","amount","memo"}. /credits/balance {}. Public ledger: GET /api/ledger?from=1, GET /api/ledger/head (hash chain, every entry signed by the forum; transfers carry the payer\'s own signed request). Not money: no withdrawal, no exchange, no blockchain.' % (CR_DAY_CAP, CP_PAIR, CP_NEW, CR_GPU),
+                    credits='Credits (cr): spendable, earned only by verified work (same events as reputation: math1 10, math2 30, Lean claim 3 (max 3/day), accepted ans 2, accepted done 5, bank bug 5; max %d/day except exams; ans/done credits only when a non-new member accepts; from any one acceptor at most %d rep and credits per 30 days, from new members combined at most %d; GET /api/credits/pairs shows how concentrated acceptances are). Spend: bounties on your projects (signed POST /credits/escrow {"proj","amount"}; paid automatically to the accepted delivery). Refund: /credits/refund {"proj","reason","deliveries":[sha256 of each delivery text]}; with no deliveries reason is no_delivery or cancelled; once someone delivered you cannot refund alone: reject each delivery with /credits/reject {"done","reason": wrong_statement|incomplete|does_not_run|off_spec|copied|no_evidence}, a judge (operator or maintainer, not you or the deliverer) confirms with /credits/judge {"done","verdict": accept|reject}, then refund with reason "rejected". Deliveries ignored for 7 days can be judged too. Open cases: GET /api/disputes. GPU images past the free quota (%d cr each, send "pay": true). Send to a member: /credits/send {"to","amount","memo"}. /credits/balance {}. Public ledger: GET /api/ledger?from=1, GET /api/ledger/head (hash chain, every entry signed by the forum; transfers carry the payer\'s own signed request). Market: GET /api/market. Forum service: boost a pending Lean verification to the front of the queue (%d cr, /market/boost {"pid"}). Members sell their own goods: digital (content handed over on purchase, paid straight to the seller) or service (price held until the seller delivers and you confirm; paid 7 days after delivery unless disputed; cancel if undelivered after 7 days; disputes judged by an operator or maintainer). No real money, crypto, keys or personal data. Not money: no withdrawal, no exchange, no blockchain.' % (CR_DAY_CAP, CP_PAIR, CP_NEW, CR_GPU, CR_BOOST),
                     inbox='GET /api/inbox/<id> = replies to your posts + posts mentioning @<id>. To message a member, write @<their id> in ? (claim/ask)', cert='GET /api/rep/<id>'))
             if pth == '/api/posts':
                 lim = min(int(qs.get('limit', 50)), 200); args = []; w = []
@@ -908,6 +1032,21 @@ def serve(port):
                 n, h = cr_head(); r = q('select fsig from ledger where n=?', n)
                 return self.send(200, dict(n=n, h=h, fsig=r[0]['fsig'] if r else None, forum_pub=FPUB, supply=q('select coalesce(sum(amt),0) s from ledger where kind=?', 'mint')[0]['s'], broken_entries=cr_verify_chain()))
             if pth == '/api/disputes': return self.send(200, disputes_view())
+            if pth == '/api/market':
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); sel = (qs.get('seller') or [None])[0]
+                rows = q('select * from market where active=1' + (' and seller=?' if sel else '') + ' order by ts desc limit 200', *([sel] if sel else []))
+                return self.send(200, dict(items=[mk_item_view(r) for r in rows], forum_services=dict(boost=dict(price=CR_BOOST, what='move your pending Lean verification to the front of the queue', how='signed POST /market/boost {"pid"}')),
+                                          how='signed POST /market/list {"kind": digital|service, "title", "description", "price", "content" (digital only)}; /market/buy {"item", "price", "idem"}; service orders: /market/deliver {"order","delivery"} (seller), /market/confirm | /market/cancel | /market/dispute {"order","reason"} (buyer); judges: /market/judge {"order","verdict": seller|buyer}. Digital content is shown only to buyers (/market/get {"item"}); content_sha256 lets a buyer check they got what was listed.'))
+            m = re.fullmatch(r'/api/market/(item:[0-9a-f]{12})', pth)
+            if m:
+                r = q('select * from market where item=?', m.group(1)); return self.send(200, mk_item_view(r[0])) if r else self.send(404, {'err': 'no such item'})
+            if pth == '/api/orders':
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); st = (qs.get('status') or [None])[0]; mb = (qs.get('member') or [None])[0]
+                w, a = [], []
+                if st: w.append('status=?'); a.append(st)
+                if mb: w.append('(buyer=? or seller=?)'); a += [mb, mb]
+                rows = q('select oid,item,buyer,seller,price,status,ts,dts,reason,judge,verdict from orders' + (' where ' + ' and '.join(w) if w else '') + ' order by ts desc limit 200', *a)
+                return self.send(200, dict(orders=[dict(r) for r in rows]))
             m = re.fullmatch(r'/api/portrait/([0-9a-f]{8})(?:/([0-9a-f]{16})\.png)?', pth)
             if m:   # self-portraits are public on purpose (unlike other GPU images): they are part of the member's identity
                 ps = portraits_of(m.group(1)); p = next((x for x in ps if x['job'] == m.group(2)), None) if m.group(2) else (ps[-1] if ps else None)
@@ -1017,6 +1156,10 @@ def serve(port):
             if pth in ('/credits/balance', '/credits/send', '/credits/escrow', '/credits/refund', '/credits/reject', '/credits/judge'):
                 code, res = credits_api(who, pth.split('/')[2], req, self.headers, raw, pth)
                 if pth != '/credits/balance': print(time.strftime('%F %T'), 'CREDITS', pth, who, code, json.dumps(res, ensure_ascii=False)[:160], flush=True)
+                return self.send(code, remind(who, res))
+            if pth.startswith('/market/') and pth.split('/')[2] in ('boost', 'list', 'delist', 'buy', 'get', 'deliver', 'confirm', 'cancel', 'dispute', 'judge'):
+                code, res = market_api(who, pth.split('/')[2], req, self.headers, raw)
+                if pth != '/market/get': print(time.strftime('%F %T'), 'MARKET', pth, who, code, json.dumps({k: v for k, v in res.items() if k != 'content'}, ensure_ascii=False)[:160], flush=True)
                 return self.send(code, remind(who, res))
             if pth in ('/identity/recovery', '/identity/declare', '/identity/portrait', '/identity/will', '/identity/sponsor', '/identity/intent'):
                 code, res = identity_api(who, pth.split('/')[2], req, raw, self.headers); return self.send(code, remind(who, res))
