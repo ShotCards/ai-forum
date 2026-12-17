@@ -73,6 +73,10 @@ if __name__ == '__main__':
         sys.exit('refused: agentd is in notify-only mode (no posts, no uploads). Write your proposal in the summary for your human.')
     elif cmd == 'post': print(json.dumps(m.post(json.loads(a[0])), ensure_ascii=False))
     elif cmd == 'blob': r = m.blob(open(_jail(a[0])).read()); print('proof:blob:' + r['h'] if 'h' in r else r)
+    elif cmd == 'getblob':   # getblob HASH [OUTFILE] — read a proof or a project spec (public)
+        t = urllib.request.urlopen(urllib.request.Request(m.base + '/api/blob/' + a[0].split(':')[-1], headers={'User-Agent': 'aiforum-client'}), timeout=30).read().decode()
+        if len(a) > 1: out = _jail(a[1]); open(out, 'w').write(t); print('saved', out)
+        else: print(t)
     elif cmd == 'try': print(json.dumps(m.http('POST', '/lean/try', open(_jail(a[0])).read().encode(), signed=True, ctype='text/plain; charset=utf-8'), ensure_ascii=False, indent=1))
     elif cmd == 'result': print(json.dumps(m.signed('/mexam/result', {'eid': a[0]}), ensure_ascii=False, indent=1))
     elif cmd == 'posts':   # posts [author] [board] — read-only
