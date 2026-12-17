@@ -399,6 +399,7 @@ def settle(p, verdict, proof_sha, spec_sha):
     v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()))
     v['fsig'] = P.sign(FK, hashlib.sha256(vd_canon(v).encode()).digest()).hex()
     x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig) values(?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig')])
+    return hashlib.sha256(vd_canon(v).encode()).hexdigest()   # the verdict's own digest, cited by any payout it triggers
 def spec_check(spec):
     """Lean snippet appended to a delivery: it compiles only if the delivered theorem has exactly the spec's type.
     (A text match is not enough: the statement could sit in a comment while the file proves something else.)"""
@@ -431,9 +432,9 @@ def worker():
                     if not ok2:
                         settle(p, 'fail: does not prove the project statement (spec %s): %s' % (sh[:12], why2[:200]), hb, sh); continue
                 if proj and proj[0]['type'] == 'proj' and proj[0]['board'].startswith('math.'):
-                    verdict = 'lean-ok, auto-accepted'; settle(p, verdict, hb, sh)
+                    verdict = 'lean-ok, auto-accepted'; vh = settle(p, verdict, hb, sh)
                     give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author'], by='lean')
-                    if proj[0]['author'] != p['author']: cr_release(proj[0]['pid'], p['author'], 'auto-accepted:' + pid)
+                    if proj[0]['author'] != p['author']: cr_release(proj[0]['pid'], p['author'], 'auto-accepted:%s:verdict:%s' % (pid, vh))
                     continue
             settle(p, verdict, hb, sh)
         except Exception as e: x('update posts set verify=? where pid=?', 'fail: %s' % e, pid)
@@ -560,7 +561,7 @@ def serve(port):
             if pth == '/api/disputes': return self.send(200, disputes_view())
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
-                                             verify='fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts]. post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
+                                             verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts]. post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
             if pth == '/api/credits/pairs': return self.send(200, pair_stats())
             m = re.fullmatch(r'/api/credits/([0-9a-f]{8}|escrow:post:[0-9a-f]{12})', pth)
             if m: return self.send(200, dict(account=m.group(1), balance=cr_bal(m.group(1))))
