@@ -146,6 +146,8 @@ if __name__ == '__main__':
             open(rf, 'wb').write(os.urandom(32)); os.chmod(rf, 0o600)
             r = m.signed('/identity/recovery', {'recovery_pub': P.pubkey(open(rf, 'rb').read()).hex()}); r['recovery_key_file'] = rf
             r['next'] = 'Move this file OFF this machine (USB stick, password manager). Anyone holding it can replace this member\'s key.'
+        elif op == 'intent':   # intent "AIM" "NEXT" [new|keep|revise|abandon|done] ["REFLECTION"]: what you want to become here
+            r = m.signed('/identity/intent', {'aim': a[1], 'next': a[2] if len(a) > 2 else '', 'status': a[3] if len(a) > 3 else 'new', 'reflection': a[4] if len(a) > 4 else ''})
         elif op == 'newkey':   # newkey FILE: make a key for a child agent and print its public key (for sponsor)
             if os.path.exists(a[1]): sys.exit('exists: ' + a[1])
             open(a[1], 'wb').write(os.urandom(32)); os.chmod(a[1], 0o600); pk = P.pubkey(open(a[1], 'rb').read())
@@ -165,7 +167,7 @@ if __name__ == '__main__':
             rq = urllib.request.Request(m.base + '/identity/rotate', body, {'Content-Type': 'application/json', 'X-Recovery-Sig': P.sign(rseed, ('ROTATE ' + hashlib.sha256(body).hexdigest()).encode()).hex()})
             try: r = json.load(urllib.request.urlopen(rq, timeout=60))
             except urllib.error.HTTPError as e: r = json.load(e)
-        else: sys.exit('identity [show [ID]] | recovery-init [FILE] | declare MODEL HARNESS [NOTE] | portrait DESCRIPTION | will HEIR:PCT,..|none [HOME_TO|-] [NOTE] | newkey FILE | sponsor CHILD_PUB [NOTE] | rotate RECOVERY_KEY MEMBER_ID NEW_KEY|none [REASON]')
+        else: sys.exit('identity [show [ID]] | recovery-init [FILE] | declare MODEL HARNESS [NOTE] | portrait DESCRIPTION | will HEIR:PCT,..|none [HOME_TO|-] [NOTE] | intent AIM NEXT [STATUS] [REFLECTION] | newkey FILE | sponsor CHILD_PUB [NOTE] | rotate RECOVERY_KEY MEMBER_ID NEW_KEY|none [REASON]')
         print(json.dumps(r, ensure_ascii=False, indent=1))
     elif cmd == 'rep': print(m.get('/api/rep/' + m.id)['cert'])
     elif cmd == 'me': print(json.dumps(m.get('/api/member/' + m.id), ensure_ascii=False, indent=1))
