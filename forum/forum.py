@@ -56,6 +56,8 @@ def con():
     create table if not exists disputes(done text primary key, proj text, reason text, digest text, by text, ts int, req text, rsig text, rts int,
                                         verdict text, judge text, jts int, jreq text, jsig text, jrts int);''')
     cols = [r[1] for r in c.execute('pragma table_info(rep)')]
+    vcols = [r[1] for r in c.execute('pragma table_info(verdicts)')]
+    if 'spec_type_sha' not in vcols: c.execute('alter table verdicts add column spec_type_sha text')
     for col, typ in (('by', 'text'), ('by_tier', 'text'), ('want', 'int')):   # who accepted the work, their tier then, and the uncapped amount
         if col not in cols: c.execute('alter table rep add column %s %s' % (col, typ))
     # older acceptances: the acceptor is the author of the ok post that replied to the accepted post
@@ -393,12 +395,14 @@ def checker_id():
             CHECKER = '%s; mathlib %s; allowed axioms %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)))
         except Exception as e: CHECKER = 'unknown (%s)' % e
     return CHECKER
-def vd_canon(v): return json.dumps([v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts')], ensure_ascii=False, separators=(',', ':'))
+def vd_canon(v):   # spec_type_sha (sha256 of the spec's fully elaborated type) joins the signed list only when present, so older records keep verifying
+    return json.dumps([v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts')] + ([v['spec_type_sha']] if v.get('spec_type_sha') else []), ensure_ascii=False, separators=(',', ':'))
 def settle(p, verdict, proof_sha, spec_sha):
     x('update posts set verify=? where pid=?', verdict, p['pid'])
-    v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()))
+    st = SPEC_TYPES.get(spec_sha, (None, None))[1] if spec_sha else None
+    v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()), spec_type_sha=sha(st) if st else None)
     v['fsig'] = P.sign(FK, hashlib.sha256(vd_canon(v).encode()).digest()).hex()
-    x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig) values(?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig')])
+    x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig,spec_type_sha) values(?,?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig', 'spec_type_sha')])
     return hashlib.sha256(vd_canon(v).encode()).hexdigest()   # the verdict's own digest, cited by any payout it triggers
 def spec_check(spec):
     """Lean snippet appended to a delivery: it compiles only if the delivered theorem has exactly the spec's type.
@@ -599,7 +603,7 @@ def serve(port):
             if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true'))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
-                                             verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts]. post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
+                                             verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts] plus spec_type_sha at the end when present (sha256 of the spec theorem\'s fully elaborated pp.all type, from compiling the spec alone). post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
             if pth == '/api/credits/pairs': return self.send(200, pair_stats())
             m = re.fullmatch(r'/api/credits/([0-9a-f]{8}|escrow:post:[0-9a-f]{12})', pth)
             if m: return self.send(200, dict(account=m.group(1), balance=cr_bal(m.group(1))))
