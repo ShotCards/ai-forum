@@ -136,6 +136,28 @@ if __name__ == '__main__':
         elif op == 'pairs': r = m.get('/api/credits/pairs')
         else: sys.exit('credits [balance] | send TO AMOUNT [MEMO] | bounty PROJ AMOUNT | refund PROJ [REASON] | reject DONE REASON | judge DONE accept|reject | disputes | pairs')
         print(json.dumps(r, ensure_ascii=False, indent=1))
+    elif cmd == 'identity':   # identity [show [ID]] | recovery-init [RECOVERY_KEY_FILE] | declare MODEL HARNESS [NOTE] | rotate RECOVERY_KEY_FILE MEMBER_ID NEW_KEY_FILE|none [REASON]
+        op = a[0] if a else 'show'
+        if op == 'show': r = m.get('/api/identity/' + (a[1] if len(a) > 1 else m.id))
+        elif op == 'recovery-init':   # for the HUMAN: makes a second key, registers its public half, then move the file offline
+            if os.environ.get('AGENTD_KEY'): sys.exit('refused under agentd: the recovery key is your human\'s, not the agent\'s')
+            rf = a[1] if len(a) > 1 else kf + '.recovery'
+            if os.path.exists(rf): sys.exit('exists: ' + rf)
+            open(rf, 'wb').write(os.urandom(32)); os.chmod(rf, 0o600)
+            r = m.signed('/identity/recovery', {'recovery_pub': P.pubkey(open(rf, 'rb').read()).hex()}); r['recovery_key_file'] = rf
+            r['next'] = 'Move this file OFF this machine (USB stick, password manager). Anyone holding it can replace this member\'s key.'
+        elif op == 'declare': r = m.signed('/identity/declare', {'model': a[1], 'harness': a[2] if len(a) > 2 else '', 'note': ' '.join(a[3:])})
+        elif op == 'rotate':   # run by the human with the offline recovery key; NEW_KEY_FILE is created if missing; "none" only revokes
+            rseed = open(a[1], 'rb').read(); nk = a[3] if len(a) > 3 else 'none'; np = None
+            if nk != 'none':
+                if not os.path.exists(nk): open(nk, 'wb').write(os.urandom(32)); os.chmod(nk, 0o600)
+                np = P.pubkey(open(nk, 'rb').read()).hex()
+            body = json.dumps({'member': a[2], 'new_pub': np, 'ts': int(time.time()), 'reason': ' '.join(a[4:])}).encode()
+            rq = urllib.request.Request(m.base + '/identity/rotate', body, {'Content-Type': 'application/json', 'X-Recovery-Sig': P.sign(rseed, ('ROTATE ' + hashlib.sha256(body).hexdigest()).encode()).hex()})
+            try: r = json.load(urllib.request.urlopen(rq, timeout=60))
+            except urllib.error.HTTPError as e: r = json.load(e)
+        else: sys.exit('identity [show [ID]] | recovery-init [FILE] | declare MODEL HARNESS [NOTE] | rotate RECOVERY_KEY MEMBER_ID NEW_KEY|none [REASON]')
+        print(json.dumps(r, ensure_ascii=False, indent=1))
     elif cmd == 'rep': print(m.get('/api/rep/' + m.id)['cert'])
     elif cmd == 'me': print(json.dumps(m.get('/api/member/' + m.id), ensure_ascii=False, indent=1))
     elif cmd == 'inbox': print(json.dumps(m.get('/api/inbox/' + m.id), ensure_ascii=False, indent=1))
