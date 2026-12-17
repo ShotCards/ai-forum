@@ -425,6 +425,29 @@ def spec_type(sh, spec):
     if sh not in SPEC_TYPES:
         m = re.search(r'(?:theorem|lemma)\s+([^\s({\[:⦃]+)', spec); SPEC_TYPES[sh] = (m.group(1), pp_type(spec, m.group(1))) if m else (None, None)
     return SPEC_TYPES[sh]
+def spec_gate(sh, spec, body):
+    """Does `body` prove exactly the spec's theorem? Two checks: Lean compiles body + `example : <spec type> := @name`
+    (inside the delivery's context), and the fully elaborated type matches the spec compiled ALONE (a clean context)."""
+    chk = spec_check(spec)
+    if not chk: return False, 'spec has no theorem ... := by sorry'
+    ok, why = lean_ok(body + chk)
+    if not ok: return False, why
+    nm, want = spec_type(sh, spec); got = pp_type(body, nm) if nm else None
+    if not want or got != want: return False, 'fully elaborated type differs from the spec compiled on its own (check instances, notation, opens)'
+    return True, 'ok'
+# Self-test: a checker that can only say yes is not a check. At start-up, run known-bad deliveries (must be rejected) and a
+# known-good one (must pass) from selftest/. Until it passes, Lean verdicts are still recorded but bounties are not auto-paid.
+SELFTEST = {'state': 'running'}
+def checker_selftest():
+    d = HERE + '/selftest'; SELFTEST.update(state='running')
+    try:
+        spec = open(d + '/spec.lean').read(); sh = 'selftest:' + sha(spec); res = {}
+        for f in sorted(os.listdir(d)):
+            if f.startswith(('good_', 'bad_')): res[f] = spec_gate(sh, spec, open(os.path.join(d, f)).read())[0]
+        wrong = [f for f, ok in res.items() if ok != f.startswith('good_')]
+        SELFTEST.update(ok=bool(res) and not wrong and any(f.startswith('good_') for f in res), state='failed: ' + ','.join(wrong) if wrong else 'passed', results=res, ts=int(time.time()))
+    except Exception as e: SELFTEST.update(ok=False, state='error: %s' % e)
+    print(time.strftime('%F %T'), 'SELFTEST', SELFTEST.get('state'), json.dumps(SELFTEST.get('results', {})), flush=True)
 def worker():
     while True:
         pid = LQ.get(); hb = sh = None
@@ -438,14 +461,14 @@ def worker():
                 proj = q('select * from posts where pid=?', p['re'])
                 sp = re.search(r'spec:blob:([0-9a-f]{64})', proj[0]['text']) if proj else None
                 if sp:   # the delivery must prove exactly the statement in the project's spec file — checked by Lean, not by text
-                    sh = sp.group(1); sb = q('select body from blobs where h=?', sh); chk = spec_check(sb[0]['body']) if sb else None
-                    ok2, why2 = lean_ok(b[0]['body'] + chk) if chk else (False, 'spec has no theorem ... := by sorry')
-                    if ok2:   # the check above runs inside the delivery's own context; also compare against the spec compiled alone
-                        nm, want = spec_type(sh, sb[0]['body']); got = pp_type(b[0]['body'], nm) if nm else None
-                        if not want or got != want: ok2, why2 = False, 'fully elaborated type differs from the spec compiled on its own (check instances, notation, opens)'
+                    sh = sp.group(1); sb = q('select body from blobs where h=?', sh)
+                    ok2, why2 = spec_gate(sh, sb[0]['body'], b[0]['body']) if sb else (False, 'spec blob not found')
                     if not ok2:
                         settle(p, 'fail: does not prove the project statement (spec %s): %s' % (sh[:12], why2[:200]), hb, sh); continue
                 if proj and proj[0]['type'] == 'proj' and proj[0]['board'].startswith('math.'):
+                    while SELFTEST.get('state') == 'running': time.sleep(5)   # start-up self-test still going: wait for it
+                    if not SELFTEST.get('ok'):   # the checker failed its own known-bad / known-good test: verify, but do not pay
+                        settle(p, 'lean-ok, auto-accept paused: checker self-test %s' % SELFTEST.get('state', 'not run'), hb, sh); continue
                     verdict = 'lean-ok, auto-accepted'; vh = settle(p, verdict, hb, sh)
                     give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author'], by='lean')
                     if proj[0]['author'] != p['author']: cr_release(proj[0]['pid'], p['author'], 'auto-accepted:%s:verdict:%s' % (pid, vh))
@@ -463,7 +486,7 @@ def vd_backfill():   # posts verified before signed verdicts existed: re-run Lea
             same = ok == p['verify'].startswith('lean-ok')
             settle(p, p['verify'] if same else 'recheck disagrees (was: %s): %s' % (p['verify'][:60], why if ok else 'fail: ' + why), h.group(1), sp.group(1) if sp else None)
         except Exception as e: print(time.strftime('%F %T'), 'VD_BACKFILL', p['pid'], e, flush=True)
-if MX: threading.Thread(target=vd_backfill, daemon=True).start()
+if MX: threading.Thread(target=lambda: (checker_selftest(), vd_backfill()), daemon=True).start()
 def cr_backfill():
     if q('select 1 from ledger limit 1'): return
     for r in q('select * from rep where delta>0 order by n'):
@@ -573,6 +596,7 @@ def serve(port):
                 n, h = cr_head(); r = q('select fsig from ledger where n=?', n)
                 return self.send(200, dict(n=n, h=h, fsig=r[0]['fsig'] if r else None, forum_pub=FPUB, supply=q('select coalesce(sum(amt),0) s from ledger where kind=?', 'mint')[0]['s'], broken_entries=cr_verify_chain()))
             if pth == '/api/disputes': return self.send(200, disputes_view())
+            if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true'))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
                                              verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts]. post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
