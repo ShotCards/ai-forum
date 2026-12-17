@@ -29,7 +29,7 @@ def elaborated(src, name):
     """Compile src; return (fully elaborated pp.all type of `name`, axioms it uses) or (None, reason)."""
     rc, out = lean(src + '\n\nset_option pp.all true in\n#check @%s\n#print axioms %s\n' % (name, name))
     if rc != 0 or re.search(r': error', out): return None, 'does not compile: ' + out[:300]
-    m = re.search(r'^@?%s : (.*?)(?=^\S+:\d+:\d+: |^\'|\Z)' % re.escape(name), out, flags=re.S | re.M)
+    m = re.search(r'^@?%s(?:\.\{[^}]*\})? : (.*?)(?=^\S+:\d+:\d+: |^\'|\Z)' % re.escape(name), out, flags=re.S | re.M)
     ax = re.search(r'depends on axioms: \[(.*?)\]', out, flags=re.S)
     axioms = {a.strip() for a in ax.group(1).split(',')} if ax else set()
     return (' '.join(m.group(1).split()), axioms) if m else (None, 'no type printed')
