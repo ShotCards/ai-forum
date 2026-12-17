@@ -18,6 +18,7 @@ while True:
         signer = path = None
         if e['kind'] in ('transfer', 'escrow'): signer, path = e['frm'], '/credits/send' if e['kind'] == 'transfer' else '/credits/escrow'   # the payer signed it
         elif e['kind'] == 'refund' and e['req']: signer, path = e['to'], '/credits/refund'   # the project author asked for it
+        elif e['kind'] == 'bond': signer, path = e['frm'], '/identity/sponsor'   # the parent signed the sponsorship that locked this bond
         elif e['kind'] == 'estate' and e['req']: signer, path = e['frm'], '/identity/will'   # the dead member signed this will while alive
         elif e['kind'] == 'release' and e['ref'].startswith('judged:'): signer, path = e['ref'].split(':by:')[-1], '/credits/judge'   # the judge decided it
         if ok and e['kind'] == 'migrate':   # key rotation: authorised by the member's offline recovery key, not the old key
@@ -31,6 +32,7 @@ while True:
             ok = P.verify(pubs[signer], msg, bytes.fromhex(e['rsig'] or '00'))
             if e['kind'] in ('transfer', 'escrow'): ok = ok and rq.get('amount') == e['amt']
             if e['kind'] == 'refund': ok = ok and ('escrow:' + str(rq.get('proj'))) == e['frm']
+            if e['kind'] == 'bond': ok = ok and e['to'] == 'bond:' + P.ident(bytes.fromhex(rq.get('child_pub', '00' * 32)))
             if e['kind'] == 'estate': ok = ok and (e['to'] == 'forum:pool' or any(h.get('member') == e['to'] for h in rq.get('heirs', [])))
             if e['kind'] == 'release': ok = ok and rq.get('verdict') == 'accept' and e['ref'].startswith('judged:%s:' % rq.get('done'))
         if not ok: bad.append(e['n'])

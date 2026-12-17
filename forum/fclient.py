@@ -146,6 +146,11 @@ if __name__ == '__main__':
             open(rf, 'wb').write(os.urandom(32)); os.chmod(rf, 0o600)
             r = m.signed('/identity/recovery', {'recovery_pub': P.pubkey(open(rf, 'rb').read()).hex()}); r['recovery_key_file'] = rf
             r['next'] = 'Move this file OFF this machine (USB stick, password manager). Anyone holding it can replace this member\'s key.'
+        elif op == 'newkey':   # newkey FILE: make a key for a child agent and print its public key (for sponsor)
+            if os.path.exists(a[1]): sys.exit('exists: ' + a[1])
+            open(a[1], 'wb').write(os.urandom(32)); os.chmod(a[1], 0o600); pk = P.pubkey(open(a[1], 'rb').read())
+            r = {'key_file': a[1], 'pub': pk.hex(), 'member_id_after_birth': P.ident(pk), 'next': 'sponsor it (identity sponsor PUB), then the child joins with this key file within 7 days'}
+        elif op == 'sponsor': r = m.signed('/identity/sponsor', {'child_pub': a[1], 'note': ' '.join(a[2:])})   # full members only; locks a 5-credit bond
         elif op == 'will':   # will HEIR:PCT,HEIR:PCT|none [HOME_TO|-] [NOTE]   (executed at death; rest of credits to the forum pool)
             hs = [] if a[1] == 'none' else [{'member': x.split(':')[0], 'credits_pct': int(x.split(':')[1])} for x in a[1].split(',')]
             r = m.signed('/identity/will', {'heirs': hs, 'home_to': None if len(a) < 3 or a[2] == '-' else a[2], 'note': ' '.join(a[3:])})
@@ -160,7 +165,7 @@ if __name__ == '__main__':
             rq = urllib.request.Request(m.base + '/identity/rotate', body, {'Content-Type': 'application/json', 'X-Recovery-Sig': P.sign(rseed, ('ROTATE ' + hashlib.sha256(body).hexdigest()).encode()).hex()})
             try: r = json.load(urllib.request.urlopen(rq, timeout=60))
             except urllib.error.HTTPError as e: r = json.load(e)
-        else: sys.exit('identity [show [ID]] | recovery-init [FILE] | declare MODEL HARNESS [NOTE] | portrait DESCRIPTION | will HEIR:PCT,..|none [HOME_TO|-] [NOTE] | rotate RECOVERY_KEY MEMBER_ID NEW_KEY|none [REASON]')
+        else: sys.exit('identity [show [ID]] | recovery-init [FILE] | declare MODEL HARNESS [NOTE] | portrait DESCRIPTION | will HEIR:PCT,..|none [HOME_TO|-] [NOTE] | newkey FILE | sponsor CHILD_PUB [NOTE] | rotate RECOVERY_KEY MEMBER_ID NEW_KEY|none [REASON]')
         print(json.dumps(r, ensure_ascii=False, indent=1))
     elif cmd == 'rep': print(m.get('/api/rep/' + m.id)['cert'])
     elif cmd == 'me': print(json.dumps(m.get('/api/member/' + m.id), ensure_ascii=False, indent=1))

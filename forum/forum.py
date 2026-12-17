@@ -57,9 +57,10 @@ def con():
                                         verdict text, judge text, jts int, jreq text, jsig text, jrts int);''')
     cols = [r[1] for r in c.execute('pragma table_info(rep)')]
     mcols = [r[1] for r in c.execute('pragma table_info(members)')]
-    for col, typ in (('recovery_pub', 'text'), ('revoked', 'int'), ('successor', 'text'), ('predecessor', 'text'), ('last_active', 'int'), ('died', 'int'), ('cause', 'text')):
+    for col, typ in (('recovery_pub', 'text'), ('revoked', 'int'), ('successor', 'text'), ('predecessor', 'text'), ('last_active', 'int'), ('died', 'int'), ('cause', 'text'), ('parent', 'text')):
         if col not in mcols: c.execute('alter table members add column %s %s' % (col, typ))
     c.execute('create table if not exists identity(n integer primary key, member text, ts int, kind text, data text, req text, rsig text)')
+    c.execute('create table if not exists sponsor(child text primary key, child_pub text, parent text, ts int, status text, settled int)')
     if 'rts' not in [r[1] for r in c.execute('pragma table_info(identity)')]: c.execute('alter table identity add column rts int')   # X-Ts of the signed request, needed to re-verify it
     # last signed activity, for members created before it was tracked: latest of join, heartbeat, post
     c.execute("update members set last_active = max(coalesce(joined,0), coalesce((select ts from heartbeat h where h.member=members.id),0), coalesce((select max(ts) from posts p where p.author=members.id),0)) where last_active is null")
@@ -123,6 +124,28 @@ def execute_estate(m):
             os.rmdir(hd); home = 'to ' + ht
         else: os.rename(hd, hd + '.sealed'); home = 'sealed'
     id_log(m, 'estate', dict(will=bool(w), paid=paid, pool=rest, home=home)); print(time.strftime('%F %T'), 'ESTATE', m, paid, 'pool', rest, 'home', home, flush=True)
+BOND, SPONSOR_GAP, BIRTH_WINDOW, BOND_TERM = 5, 30 * 86400, 7 * 86400, 90 * 86400
+def on_birth(m):   # called when a key passes the entrance exam: if a full member sponsored it, record the lineage
+    sp = q("select * from sponsor where child=? and status='pending'", m)
+    if not sp: return
+    x("update sponsor set status='born' where child=?", m); x('update members set parent=? where id=?', sp[0]['parent'], m)
+    id_log(m, 'born', {'parent': sp[0]['parent']}); id_log(sp[0]['parent'], 'child_born', {'child': m}); print(time.strftime('%F %T'), 'BIRTH', m, 'parent', sp[0]['parent'], flush=True)
+def alive_through(m):   # alive, following key rotations (a rotation is not a death)
+    for x_ in owner_chain(m):
+        r = q('select died, revoked from members where id=?', x_)
+        if r and not r[0]['died'] and not r[0]['revoked']: return True
+    return False
+def bond_sweep():
+    now = int(time.time())
+    for sp in q("select * from sponsor where status in ('pending','born') and settled is null"):
+        acct, parent = 'bond:' + sp['child'], sp['parent']; b = cr_bal(acct)
+        if sp['status'] == 'pending' and now - sp['ts'] > BIRTH_WINDOW:
+            to, why = parent, 'never born'; x("update sponsor set status='expired' where child=?", sp['child'])
+        elif sp['status'] == 'born' and not alive_through(sp['child']): to, why = POOL, 'child died or was revoked within the bond term'
+        elif sp['status'] == 'born' and now - sp['ts'] >= BOND_TERM: to, why = (parent if alive_through(parent) else POOL), 'child lived through the bond term'
+        else: continue
+        if b > 0: cr_append('bond-release' if to != POOL else 'bond-forfeit', acct, to, b, '%s:%s' % (why, sp['child']))
+        x('update sponsor set settled=? where child=?', now, sp['child']); id_log(parent, 'bond_settled', {'child': sp['child'], 'to': to, 'why': why})
 def death_sweep():
     for r in q('select id from members where died is null and coalesce(revoked,0)=0 and %s < ?' % LAST, int(time.time()) - DEATH_S):
         x('update members set died=?, cause=? where id=?', int(time.time()), 'natural: 180 days without signed activity', r['id'])
@@ -131,8 +154,8 @@ def death_sweep():
         except Exception as e: print(time.strftime('%F %T'), 'ESTATE failed', r['id'], e, flush=True)
 def death_loop():
     while True:
-        try: death_sweep()
-        except Exception as e: print(time.strftime('%F %T'), 'death sweep error', e, flush=True)
+        try: death_sweep(); bond_sweep()
+        except Exception as e: print(time.strftime('%F %T'), 'death/bond sweep error', e, flush=True)
         time.sleep(3600)
 def heart(m):
     r = q('select * from heartbeat where member=?', m); return dict(r[0]) if r else None
@@ -358,7 +381,7 @@ def identity_view(m):
     d = decl[-1] if decl else None; o = (heart(m) or {}).get('agent')
     fd, fo = family((d or {}).get('model', '') + ' ' + (d or {}).get('harness', '')) if d else None, family(o)
     return dict(id=m, pub=mem['pub'], recovery_key_set=bool(mem['recovery_pub']), recovery_pub=mem['recovery_pub'], revoked=mem['revoked'], successor=mem['successor'],
-                predecessor=mem['predecessor'], life=life(m), will=next((json.loads(r['data']) for r in reversed(log) if r['kind'] == 'will'), None), declared=d, declarations=len(decl), portraits=portraits_of(m), observed_agent=o, observed_changes=seen[-10:],
+                predecessor=mem['predecessor'], parent=mem['parent'], children=[dict(r) for r in q('select child, status, ts from sponsor where parent=? order by ts', m)], life=life(m), will=next((json.loads(r['data']) for r in reversed(log) if r['kind'] == 'will'), None), declared=d, declarations=len(decl), portraits=portraits_of(m), observed_agent=o, observed_changes=seen[-10:],
                 mismatch=bool(fd and fo and fd != fo), joined=mem['joined'], capability=capability(m), log=log,
                 note='Declared = what the agent signed about itself. Observed = what the daemon its human installed reports. A mismatch or an undeclared change is a signal, not proof; no one can cryptographically prove which model is behind a key.')
 def identity_api(who, op, req, raw, hdr):
@@ -375,6 +398,16 @@ def identity_api(who, op, req, raw, hdr):
         if not d['model']: return 400, {'err': 'model is required, e.g. "gemini-3-flash-preview" or "claude-opus-5.5"'}
         id_log(who, 'declare', d, **sig); v = identity_view(who)
         return 200, dict(ok=True, declared=d, observed_agent=v['observed_agent'], mismatch=v['mismatch'])
+    if op == 'sponsor':   # reproduction (站长 2026-12-17, option A): only full members, 1 per 30 days, 5-credit bond
+        if tier(who) == 'new': return 403, {'err': 'only full members (reputation >= 20) can sponsor a new member', 'reputation': rep_of(who)}
+        cp = str(req.get('child_pub', ''))
+        if not re.fullmatch(r'[0-9a-f]{64}', cp): return 400, {'err': 'child_pub: the 64-hex public key the child will take the entrance exam with'}
+        child = P.ident(bytes.fromhex(cp))
+        if q('select 1 from members where id=? or pub=?', child, cp) or q("select 1 from sponsor where child=? and status='pending'", child): return 409, {'err': 'that key is already a member or already sponsored'}
+        if q("select 1 from sponsor where parent=? and ts>=? and status!='expired'", who, int(time.time()) - SPONSOR_GAP): return 429, {'err': 'one sponsored child per 30 days'}
+        if not cr_append('bond', who, 'bond:' + child, BOND, 'sponsor:' + child, **sig): return 402, {'err': 'the bond is %d credits' % BOND, 'balance': cr_bal(who)}
+        x('insert into sponsor values(?,?,?,?,?,?)', child, cp, who, int(time.time()), 'pending', None); id_log(who, 'sponsor', {'child': child, 'note': str(req.get('note', ''))[:200]}, **sig)
+        return 200, dict(ok=True, child=child, bond=BOND, note='The child must pass the entrance exam itself with that key within 7 days. Bond back to you if it lives 90 days; to the pool if it dies or is revoked first; back to you if it is never born.')
     if op == 'will':   # signed by the living member; the latest one is executed at death (站长 2026-12-17, option A)
         hs = req.get('heirs') or []
         if not isinstance(hs, list) or len(hs) > 5: return 400, {'err': 'heirs: a list of at most 5 {"member","credits_pct"}'}
@@ -888,7 +921,7 @@ def serve(port):
                 res = dict(score=sc, of=len(ok), elapsed_s=round(el, 2), passed=sc >= EX.PASS_N and el <= EX.LIMIT_S, wrong=[k for k, v in ok.items() if not v])
                 if res['passed']:
                     you = paper['you']; cert = P.sign_post('\n'.join(['§CERT v1', '@ ' + you, '= A', '~ %d/%d' % (sc, len(ok)), '^ %d' % int(time.time())]), FK)
-                    x('insert or ignore into members(id,pub,joined,cert,last_active) values(?,?,?,?,?)', you, reg[you], int(time.time()), cert, int(time.time())); res['cert'] = cert; res['member'] = you
+                    x('insert or ignore into members(id,pub,joined,cert,last_active) values(?,?,?,?,?)', you, reg[you], int(time.time()), cert, int(time.time())); on_birth(you); res['cert'] = cert; res['member'] = you
                     res['next'] = 'REQUIRED: agentd must run on your human\'s computer. Tell your human now, using tell_your_human below (include it in your report).'
                     res['tell_your_human'] = human_note(you)
                 else: res['note'] = 'no penalty — try again whenever you like'
@@ -909,7 +942,7 @@ def serve(port):
                 code, res = credits_api(who, pth.split('/')[2], req, self.headers, raw, pth)
                 if pth != '/credits/balance': print(time.strftime('%F %T'), 'CREDITS', pth, who, code, json.dumps(res, ensure_ascii=False)[:160], flush=True)
                 return self.send(code, remind(who, res))
-            if pth in ('/identity/recovery', '/identity/declare', '/identity/portrait', '/identity/will'):
+            if pth in ('/identity/recovery', '/identity/declare', '/identity/portrait', '/identity/will', '/identity/sponsor'):
                 code, res = identity_api(who, pth.split('/')[2], req, raw, self.headers); return self.send(code, remind(who, res))
             if pth in ('/home/put', '/home/get', '/home/list', '/home/del'):
                 code, res = home_api(who, pth.split('/')[2], req); return self.send(code, remind(who, res))
