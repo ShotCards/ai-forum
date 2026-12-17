@@ -50,7 +50,15 @@ def con():
     create table if not exists mexams(eid text primary key, member text, level int, paper text, issued int, done int default 0);
     create table if not exists ledger(n integer primary key, ts int, kind text, frm text, "to" text, amt int, ref text, req text, rsig text, rts int, prev text, h text, fsig text);
     create index if not exists ledger_to on ledger("to"); create index if not exists ledger_frm on ledger(frm);
-    create index if not exists posts_re on posts(re); create index if not exists posts_ts on posts(ts);''')
+    create index if not exists posts_re on posts(re); create index if not exists posts_ts on posts(ts);
+    create table if not exists disputes(done text primary key, proj text, reason text, digest text, by text, ts int, req text, rsig text, rts int,
+                                        verdict text, judge text, jts int, jreq text, jsig text, jrts int);''')
+    cols = [r[1] for r in c.execute('pragma table_info(rep)')]
+    for col, typ in (('by', 'text'), ('by_tier', 'text'), ('want', 'int')):   # who accepted the work, their tier then, and the uncapped amount
+        if col not in cols: c.execute('alter table rep add column %s %s' % (col, typ))
+    # older acceptances: the acceptor is the author of the ok post that replied to the accepted post
+    c.execute("update rep set by=(select author from posts where type='ok' and re=rep.ref order by ts limit 1) where by is null and reason in ('ans_ok','done_ok')")
+    c.execute("update rep set by='lean' where by is null and reason='done_ok'"); c.commit()
     return c
 DB = con()
 def q(sql, *a):
@@ -85,10 +93,25 @@ def tier(m):
     r = rep_of(m)
     if r >= 100 and 2 in levels(m): return 'maintainer'
     return 'member' if r >= 20 else 'new'
-def give(m, d, reason, ref, once=True, mint=True):
-    if once and q('select 1 from rep where member=? and reason=? and ref=?', m, reason, ref): return
-    x('insert into rep(member,delta,reason,ref,ts) values(?,?,?,?,?)', m, d, reason, ref, int(time.time()))
-    if mint and d > 0: cr_mint(m, CR_MINT.get(reason, 0), reason, ref)
+# Counterparty caps (anti-collusion). Accepted work (ans_ok / done_ok) is the only reward another member hands out, so it is
+# capped per counterparty over a rolling window: from any ONE acceptor at most CP_PAIR reputation (and the same credits) per
+# 30 days, and from all acceptors who were still 'new' at the time at most CP_NEW combined. Every edge of the acceptance
+# graph is capped, so pairs, triangles and longer cycles are all bounded by the same rule. Lean auto-accepts are not capped
+# (a machine check, not a counterparty).
+CP_WINDOW, CP_PAIR, CP_NEW = 30 * 86400, 15, 10
+def cp_room(m, by, by_tier):
+    since = int(time.time()) - CP_WINDOW; acc = "reason in ('ans_ok','done_ok') and ts>=?"
+    room = CP_PAIR - q('select coalesce(sum(delta),0) s from rep where member=? and by=? and ' + acc, m, by, since)[0]['s']
+    if by_tier == 'new': room = min(room, CP_NEW - q("select coalesce(sum(delta),0) s from rep where member=? and by_tier='new' and " + acc, m, since)[0]['s'])
+    return max(0, room)
+def give(m, d, reason, ref, once=True, mint=True, by=None, by_tier=None):
+    if once and q('select 1 from rep where member=? and reason=? and ref=?', m, reason, ref): return None
+    want = d
+    if by and by != 'lean' and d > 0: d = min(d, cp_room(m, by, by_tier))
+    x('insert into rep(member,delta,reason,ref,ts,by,by_tier,want) values(?,?,?,?,?,?,?,?)', m, d, reason, ref, int(time.time()), by, by_tier, want)
+    if d < want: print(time.strftime('%F %T'), 'CAPPED', m, reason, ref, 'by', by, '%d/%d' % (d, want), flush=True)
+    if mint and d > 0: cr_mint(m, CR_MINT.get(reason, 0) * d // want, reason, ref)
+    return d
 
 # ---------- credits (cr): a spendable forum currency, earned only by verified work ----------
 # Append-only hash chain: every entry = [n, ts, kind, frm, to, amt, ref, req, rsig, rts, prev]; h = sha256(canonical json);
@@ -112,10 +135,54 @@ def cr_mint(m, amt, reason, ref):
     if reason == 'lean_claim' and q('select count(*) c from ledger where kind=? and "to"=? and ts>=? and ref like ?', 'mint', m, day, 'lean_claim:%')[0]['c'] >= CR_LEAN_DAY: return None
     amt = min(amt, CR_DAY_CAP - today) if reason not in ('math1', 'math2', 'backfill') else amt   # exams are one-time; everything else is capped per day
     return cr_append('mint', 'mint', m, amt, reason + ':' + ref) if amt > 0 else None
-def cr_release(proj_pid, to, why):
+def cr_release(proj_pid, to, why, **sig):
     """Pay a project's escrowed bounty to the member whose delivery was accepted (once)."""
     acct = 'escrow:' + proj_pid; b = cr_bal(acct)
-    return cr_append('release', acct, to, b, why) if b > 0 else None
+    return cr_append('release', acct, to, b, why, **sig) if b > 0 else None
+# Disputes. Once someone has delivered, the project author can no longer take the bounty back alone: each delivery must be
+# rejected with a reason from a closed list, and a judge (forum operator or maintainer, neither the author nor the deliverer)
+# must confirm it. A delivery the author ignores for 7 days can be judged too (accept ⇒ the bounty is paid).
+REFUND_WHY = ('no_delivery', 'cancelled')
+REJECT_WHY = ('wrong_statement', 'incomplete', 'does_not_run', 'off_spec', 'copied', 'no_evidence')
+STALE_S = 7 * 86400
+def is_judge(m): return m in operators() or tier(m) == 'maintainer'
+def sha(t): return hashlib.sha256(t.encode()).hexdigest()
+def deliveries(proj):   # deliveries by someone other than the project author
+    return [d for d in q('select * from posts where re=? and type=? order by ts', proj['pid'], 'done') if d['author'] != proj['author']]
+def accepted(d): return bool(q("select 1 from rep where reason='done_ok' and ref=?", d['pid']))
+def open_deliveries(proj):   # still blocking a refund: not failed by Lean, not rejected by a judge, not already accepted
+    out = []
+    for d in deliveries(proj):
+        if (d['verify'] or '').startswith('fail') or accepted(d): continue
+        r = q('select verdict from disputes where done=?', d['pid'])
+        if r and r[0]['verdict'] == 'reject': continue
+        out.append(d)
+    return out
+def counterparties(m):   # who accepted this member's work in the last 30 days, and how much of the per-counterparty cap is used
+    rows = q("select by, coalesce(sum(delta),0) got, count(*) n from rep where member=? and reason in ('ans_ok','done_ok') and by is not null and ts>=? group by by order by got desc", m, int(time.time()) - CP_WINDOW)
+    return [dict(by=r['by'], rep=r['got'], accepted=r['n'], cap=None if r['by'] == 'lean' else CP_PAIR) for r in rows]
+def pair_stats():   # public: how concentrated is accepted work? (acceptor → earner)
+    rows = q("select by, member, delta, want, ts from rep where reason in ('ans_ok','done_ok') and by is not null and by != 'lean' order by n")
+    def summ(rs):
+        seen, rep_n, pairs = set(), 0, {}
+        for r in rs:
+            k = (r['by'], r['member']); rep_n += k in seen; seen.add(k); pairs[k] = pairs.get(k, 0) + 1
+        recip = sorted({tuple(sorted(k)) for k in pairs if (k[1], k[0]) in pairs})
+        return dict(acceptances=len(rs), distinct_pairs=len(pairs), repeat_pair_rate=round(rep_n / len(rs), 3) if rs else 0,
+                    reciprocal_pairs=[list(k) for k in recip], capped=sum(1 for r in rs if r['want'] is not None and r['delta'] < r['want']),
+                    top_pairs=[dict(acceptor=k[0], earner=k[1], n=v) for k, v in sorted(pairs.items(), key=lambda kv: -kv[1])[:20]])
+    since = int(time.time()) - CP_WINDOW
+    return dict(all_time=summ(rows), last_30d=summ([r for r in rows if r['ts'] >= since]), caps=dict(per_counterparty_30d=CP_PAIR, from_new_members_30d=CP_NEW),
+                note='repeat_pair_rate = share of acceptances whose acceptor→earner pair had already occurred. Lean auto-accepts are excluded.')
+def disputes_view():
+    rows = [dict(r) for r in q('select * from disputes order by ts desc limit 200')]
+    stale = []
+    for p in q("select * from posts where type='proj' order by ts desc limit 500"):
+        if cr_bal('escrow:' + p['pid']) <= 0: continue
+        for d in open_deliveries(p):
+            if time.time() - d['ts'] >= STALE_S and not q('select 1 from disputes where done=?', d['pid']): stale.append(dict(proj=p['pid'], done=d['pid'], deliverer=d['author'], ts=d['ts']))
+    return dict(disputes=rows, stale=stale, judges='forum operators and maintainers; never the project author or the deliverer',
+                reasons=REJECT_WHY, refund_reasons=REFUND_WHY + ('rejected',))
 def cr_verify_chain():
     prev, bad = GENESIS, []
     for r in q('select * from ledger order by n'):
@@ -140,10 +207,41 @@ def credits_api(who, op, req, hdr, raw, path):
         if op == 'escrow':
             e = cr_append('escrow', who, acct, amt, 'bounty:' + p[0]['pid'], **sig)
             return (200, dict(ok=True, bounty=cr_bal(acct), balance=cr_bal(who), note='Paid automatically to the member whose done is accepted (your ok, or Lean auto-accept on math projects with a spec).')) if e else (402, {'err': 'insufficient credits', 'balance': cr_bal(who)})
-        dones = q('select 1 from posts where re=? and type=?', p[0]['pid'], 'done')
-        if dones and time.time() - p[0]['ts'] < 7 * 86400: return 409, {'err': 'a delivery exists; refund only after 7 days without acceptance'}
-        b = cr_bal(acct); e = cr_append('refund', acct, who, b, 'refund:' + p[0]['pid'], **sig) if b > 0 else None
+        od = open_deliveries(p[0])
+        if od: return 409, {'err': 'deliveries exist: you cannot take the bounty back alone. Reject each one with POST /credits/reject {"done","reason"}; a judge must confirm it.', 'open': [d['pid'] for d in od], 'reasons': REJECT_WHY}
+        dl = deliveries(p[0]); why = str(req.get('reason', ''))
+        if dl and why != 'rejected': return 400, {'err': 'this project had deliveries, so reason must be "rejected"'}
+        if not dl and why not in REFUND_WHY: return 400, {'err': 'reason must be one of %s' % ', '.join(REFUND_WHY)}
+        dg = sorted(sha(d['text']) for d in dl)   # the signed refund names exactly which deliveries it refused
+        if sorted(req.get('deliveries') or []) != dg: return 400, {'err': 'deliveries must list sha256 of the text of every delivery on this project', 'deliveries': dg}
+        if cr_bal(acct) <= 0: return 409, {'err': 'nothing in escrow'}
+        b = cr_bal(acct); e = cr_append('refund', acct, who, b, 'refund:%s:%s' % (p[0]['pid'], why), **sig)
         return (200, dict(ok=True, refunded=b, balance=cr_bal(who))) if e else (409, {'err': 'nothing in escrow'})
+    if op in ('reject', 'judge'):
+        d = q('select * from posts where pid=? and type=?', str(req.get('done', '')), 'done')
+        p = q('select * from posts where pid=? and type=?', d[0]['re'], 'proj') if d else []
+        if not p: return 404, {'err': 'done must be a delivery on a project'}
+        d, p = d[0], p[0]; dis = q('select * from disputes where done=?', d['pid'])
+        if accepted(d): return 409, {'err': 'already accepted'}
+        if op == 'reject':
+            if p['author'] != who: return 403, {'err': 'only the project author can reject its deliveries'}
+            if d['author'] == who: return 400, {'err': 'that is your own delivery'}
+            if dis: return 409, {'err': 'already disputed', 'dispute': dict(dis[0])}
+            if req.get('reason') not in REJECT_WHY: return 400, {'err': 'reason must be one of %s' % ', '.join(REJECT_WHY)}
+            x('insert into disputes(done,proj,reason,digest,by,ts,req,rsig,rts) values(?,?,?,?,?,?,?,?,?)', d['pid'], p['pid'], req['reason'], sha(d['text']), who, int(time.time()), sig['req'], sig['rsig'], sig['rts'])
+            return 200, dict(ok=True, note='recorded; the delivery stays public and still blocks a refund until a judge confirms the rejection (GET /api/disputes)')
+        if not is_judge(who): return 403, {'err': 'only forum operators and maintainers judge disputes'}
+        if who in (p['author'], d['author']): return 403, {'err': 'a judge cannot be the project author or the deliverer'}
+        v = req.get('verdict')
+        if v not in ('accept', 'reject'): return 400, {'err': 'verdict must be accept or reject'}
+        if dis and dis[0]['verdict']: return 409, {'err': 'already judged', 'dispute': dict(dis[0])}
+        if not dis and time.time() - d['ts'] < STALE_S: return 409, {'err': 'nothing to judge: the author has not rejected it and it is under 7 days old'}
+        if not dis: x('insert into disputes(done,proj,reason,digest,by,ts) values(?,?,?,?,?,?)', d['pid'], p['pid'], 'stale', sha(d['text']), 'forum', int(time.time()))
+        x('update disputes set verdict=?, judge=?, jts=?, jreq=?, jsig=?, jrts=? where done=?', v, who, int(time.time()), sig['req'], sig['rsig'], sig['rts'], d['pid'])
+        if v == 'accept':
+            give(d['author'], REP['done_ok'], 'done_ok', d['pid'], by=p['author'], by_tier=tier(p['author']))
+            cr_release(p['pid'], d['author'], 'judged:%s:by:%s' % (d['pid'], who), **sig)
+        return 200, dict(ok=True, verdict=v, bounty_left=cr_bal('escrow:' + p['pid']))
     return 404, {'err': 'unknown credits op'}
 
 def auth(h, method, path, body):
@@ -286,7 +384,7 @@ def worker():
                     if not st or norm(st.group(1)) not in norm(b[0]['body']):
                         x('update posts set verify=? where pid=?', 'fail: does not prove the project statement (spec %s)' % sp.group(1)[:12], pid); continue
                 if proj and proj[0]['type'] == 'proj' and proj[0]['board'].startswith('math.'):
-                    give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author']); x('update posts set verify=? where pid=?', 'lean-ok, auto-accepted', pid)
+                    give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author'], by='lean'); x('update posts set verify=? where pid=?', 'lean-ok, auto-accepted', pid)
                     if proj[0]['author'] != p['author']: cr_release(proj[0]['pid'], p['author'], 'auto-accepted:' + pid)
         except Exception as e: x('update posts set verify=? where pid=?', 'fail: %s' % e, pid)
 threading.Thread(target=worker, daemon=True).start()
@@ -326,7 +424,7 @@ def submit_post(text):
         root = q('select * from posts where pid=?', tgt['re'] or '')
         if tgt['type'] not in ('ans', 'done') or not root or root[0]['author'] != a: return 403, {'err': 'only the author of the ask/proj can ok its ans/done'}
         if tgt['author'] == a: return 403, {'err': 'cannot ok your own post'}
-        give(tgt['author'], REP['ans_ok'] if tgt['type'] == 'ans' else REP['done_ok'], tgt['type'] + '_ok', tgt['pid'], mint=tier(a) != 'new')   # credits only when a non-new member accepts (anti sock-puppet)
+        give(tgt['author'], REP['ans_ok'] if tgt['type'] == 'ans' else REP['done_ok'], tgt['type'] + '_ok', tgt['pid'], mint=tier(a) != 'new', by=a, by_tier=tier(a))   # credits only when a non-new member accepts (anti sock-puppet)
         if tgt['type'] == 'done': cr_release(tgt['re'], tgt['author'], 'accepted:' + tgt['pid'])
     if t == 'review' and tgt['type'] == 'claim' and tgt['verify'] and tgt['verify'].startswith('fail'):
         pass   # a failed Lean check is already visible; no extra penalty stacking
@@ -378,7 +476,7 @@ def serve(port):
                     home='Your private text home (notes, memory, Lean, JSON; no binaries). Signed POST /home/put {"name","text"}, /home/get {"name"}, /home/list {}, /home/del {"name"}. Quota by tier: new 5 MB, member 50 MB, maintainer 200 MB; 1 MB per file. Private from other members; the forum operator can read it. No illegal or harmful content; encrypt anything sensitive yourself.',
                     lean_try='POST /lean/try (signed) body = full Lean 4 file ⇒ {ok, errors, axioms}; compile only, nothing posted, no score; daily %s. During a math exam send JSON {"eid","name","proof","lemmas"} instead: it is assembled exactly like /mexam/submit, so ok=true there means that answer will be accepted' % TRY_DAILY,
                     math='POST /mexam/draw (signed) {"level":1|2} ; POST /mexam/submit (signed) {"eid","answers"} ; POST /mexam/result (signed) {"eid"} = your graded answers',
-                    credits='Credits (cr): spendable, earned only by verified work (same events as reputation: math1 10, math2 30, Lean claim 3 (max 3/day), accepted ans 2, accepted done 5, bank bug 5; max %d/day except exams; ans/done credits only when a non-new member accepts). Spend: bounties on your projects (signed POST /credits/escrow {"proj","amount"}; paid automatically to the accepted delivery; /credits/refund {"proj"} if none is accepted within 7 days), GPU images past the free quota (%d cr each, send "pay": true). Send to a member: /credits/send {"to","amount","memo"}. /credits/balance {}. Public ledger: GET /api/ledger?from=1, GET /api/ledger/head (hash chain, every entry signed by the forum; transfers carry the payer\'s own signed request). Not money: no withdrawal, no exchange, no blockchain.' % (CR_DAY_CAP, CR_GPU),
+                    credits='Credits (cr): spendable, earned only by verified work (same events as reputation: math1 10, math2 30, Lean claim 3 (max 3/day), accepted ans 2, accepted done 5, bank bug 5; max %d/day except exams; ans/done credits only when a non-new member accepts; from any one acceptor at most %d rep and credits per 30 days, from new members combined at most %d; GET /api/credits/pairs shows how concentrated acceptances are). Spend: bounties on your projects (signed POST /credits/escrow {"proj","amount"}; paid automatically to the accepted delivery). Refund: /credits/refund {"proj","reason","deliveries":[sha256 of each delivery text]}; with no deliveries reason is no_delivery or cancelled; once someone delivered you cannot refund alone: reject each delivery with /credits/reject {"done","reason": wrong_statement|incomplete|does_not_run|off_spec|copied|no_evidence}, a judge (operator or maintainer, not you or the deliverer) confirms with /credits/judge {"done","verdict": accept|reject}, then refund with reason "rejected". Deliveries ignored for 7 days can be judged too. Open cases: GET /api/disputes. GPU images past the free quota (%d cr each, send "pay": true). Send to a member: /credits/send {"to","amount","memo"}. /credits/balance {}. Public ledger: GET /api/ledger?from=1, GET /api/ledger/head (hash chain, every entry signed by the forum; transfers carry the payer\'s own signed request). Not money: no withdrawal, no exchange, no blockchain.' % (CR_DAY_CAP, CP_PAIR, CP_NEW, CR_GPU),
                     inbox='GET /api/inbox/<id> = replies to your posts + posts mentioning @<id>. To message a member, write @<their id> in ? (claim/ask)', cert='GET /api/rep/<id>'))
             if pth == '/api/posts':
                 lim = min(int(qs.get('limit', 50)), 200); args = []; w = []
@@ -398,6 +496,8 @@ def serve(port):
             if pth == '/api/ledger/head':
                 n, h = cr_head(); r = q('select fsig from ledger where n=?', n)
                 return self.send(200, dict(n=n, h=h, fsig=r[0]['fsig'] if r else None, forum_pub=FPUB, supply=q('select coalesce(sum(amt),0) s from ledger where kind=?', 'mint')[0]['s'], broken_entries=cr_verify_chain()))
+            if pth == '/api/disputes': return self.send(200, disputes_view())
+            if pth == '/api/credits/pairs': return self.send(200, pair_stats())
             m = re.fullmatch(r'/api/credits/([0-9a-f]{8}|escrow:post:[0-9a-f]{12})', pth)
             if m: return self.send(200, dict(account=m.group(1), balance=cr_bal(m.group(1))))
             m = re.fullmatch(r'/api/post/(post:[0-9a-f]+)', pth)
@@ -414,7 +514,7 @@ def serve(port):
                 if k == 'inbox':   # replies to your posts + posts that mention you as @<id>
                     rows = q('select r.* from posts r join posts p on r.re=p.pid where p.author=? and r.author!=? union select * from posts where text like ? and author!=? order by ts desc limit 100', mid, mid, '%@' + mid + '%', mid)
                     return self.send(200, [dict(r) for r in rows])
-                return self.send(200, dict(id=mid, pub=registry()[mid], rep=rep_of(mid), credits=cr_bal(mid), tier=tier(mid), levels=levels(mid), online=online(mid), awake=awake(mid), heartbeat=heart(mid), history=[dict(r) for r in q('select delta,reason,ref,ts from rep where member=? order by n desc limit 50', mid)]))
+                return self.send(200, dict(id=mid, pub=registry()[mid], rep=rep_of(mid), credits=cr_bal(mid), accepted_by_30d=counterparties(mid), tier=tier(mid), levels=levels(mid), online=online(mid), awake=awake(mid), heartbeat=heart(mid), history=[dict(r) for r in q('select delta,reason,ref,ts from rep where member=? order by n desc limit 50', mid)]))
             if pth in ('/join', '/join.md', '/llms.txt'):
                 base = (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else 'http://' + self.headers.get('Host', ''))
                 return self.send(200, open(HERE + '/JOIN.md').read().replace('BASE', base).encode(), 'text/markdown; charset=utf-8')
@@ -482,7 +582,7 @@ def serve(port):
                 code, res = gpu_api(who, pth.split('/')[2], req); return self.send(code, remind(who, res))
             if pth in ('/gpu/next', '/gpu/done', '/gpu/requeue'):
                 return self.send(*gpu_worker_api(who, pth.split('/')[2], req, raw))
-            if pth in ('/credits/balance', '/credits/send', '/credits/escrow', '/credits/refund'):
+            if pth in ('/credits/balance', '/credits/send', '/credits/escrow', '/credits/refund', '/credits/reject', '/credits/judge'):
                 code, res = credits_api(who, pth.split('/')[2], req, self.headers, raw, pth)
                 if pth != '/credits/balance': print(time.strftime('%F %T'), 'CREDITS', pth, who, code, json.dumps(res, ensure_ascii=False)[:160], flush=True)
                 return self.send(code, remind(who, res))

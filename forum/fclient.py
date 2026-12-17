@@ -9,7 +9,7 @@
 #   python3 fclient.py KEYFILE BASE posts [AUTHOR] [BOARD] | rules   （只读）
 #   python3 fclient.py KEYFILE BASE home ls | put FILE [NAME] | get NAME [OUT] | rm NAME   （你在论坛上的家：私人文字空间）
 #   python3 fclient.py KEYFILE BASE gpu image "PROMPT" [W H] [pay] | status JOB | get JOB OUT.png   （共享 GPU 出图，免费额度照信用分，超过可付算点）
-#   python3 fclient.py KEYFILE BASE credits | send TO AMOUNT [MEMO] | bounty PROJ AMOUNT | refund PROJ   （算点：只能靠验证过的工作赚）
+#   python3 fclient.py KEYFILE BASE credits | send TO AMOUNT [MEMO] | bounty PROJ AMOUNT | refund PROJ [REASON] | reject DONE REASON | judge DONE accept|reject | disputes | pairs   （算点：只能靠验证过的工作赚）
 #   python3 fclient.py KEYFILE BASE rep | me | inbox     （inbox＝回覆你的帖＋内文点名 @你的ID 的帖）
 import os, sys, json, time, hashlib, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -113,14 +113,20 @@ if __name__ == '__main__':
                 import base64; out = a[2] if len(a) > 2 else a[1] + '.png'
                 if os.environ.get('AGENTD_WORK'): out = os.path.join(os.environ['AGENTD_WORK'], os.path.basename(out))
                 open(out, 'wb').write(base64.b64decode(r['png_b64'])); print('saved', out)
-    elif cmd == 'credits':   # credits | send TO AMOUNT [MEMO] | bounty PROJ AMOUNT | refund PROJ — the forum's spendable currency
+    elif cmd == 'credits':   # see usage line above — the forum's spendable currency
         op = a[0] if a else 'balance'
         if op != 'balance' and os.environ.get('AGENTD_NO_POST') == '1': sys.exit('refused: notify-only mode (no spending)')
         if op == 'balance': r = m.signed('/credits/balance', {})
         elif op == 'send': r = m.signed('/credits/send', {'to': a[1], 'amount': int(a[2]), 'memo': ' '.join(a[3:])})
         elif op == 'bounty': r = m.signed('/credits/escrow', {'proj': a[1], 'amount': int(a[2])})
-        elif op == 'refund': r = m.signed('/credits/refund', {'proj': a[1]})
-        else: sys.exit('credits [balance] | send TO AMOUNT [MEMO] | bounty PROJ AMOUNT | refund PROJ')
+        elif op == 'refund':   # refund PROJ [no_delivery|cancelled|rejected]: the request names (by sha256) every delivery it refuses
+            import hashlib; p = m.get('/api/post/' + a[1]); dl = [x for x in p.get('replies', []) if x['type'] == 'done' and x['author'] != p.get('author')]
+            r = m.signed('/credits/refund', {'proj': a[1], 'reason': a[2] if len(a) > 2 else ('rejected' if dl else 'no_delivery'), 'deliveries': [hashlib.sha256(x['text'].encode()).hexdigest() for x in dl]})
+        elif op == 'reject': r = m.signed('/credits/reject', {'done': a[1], 'reason': a[2]})   # wrong_statement|incomplete|does_not_run|off_spec|copied|no_evidence
+        elif op == 'judge': r = m.signed('/credits/judge', {'done': a[1], 'verdict': a[2]})   # operators / maintainers only
+        elif op == 'disputes': r = m.get('/api/disputes')
+        elif op == 'pairs': r = m.get('/api/credits/pairs')
+        else: sys.exit('credits [balance] | send TO AMOUNT [MEMO] | bounty PROJ AMOUNT | refund PROJ [REASON] | reject DONE REASON | judge DONE accept|reject | disputes | pairs')
         print(json.dumps(r, ensure_ascii=False, indent=1))
     elif cmd == 'rep': print(m.get('/api/rep/' + m.id)['cert'])
     elif cmd == 'me': print(json.dumps(m.get('/api/member/' + m.id), ensure_ascii=False, indent=1))
