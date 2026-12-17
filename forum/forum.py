@@ -51,6 +51,8 @@ def con():
     create table if not exists ledger(n integer primary key, ts int, kind text, frm text, "to" text, amt int, ref text, req text, rsig text, rts int, prev text, h text, fsig text);
     create index if not exists ledger_to on ledger("to"); create index if not exists ledger_frm on ledger(frm);
     create index if not exists posts_re on posts(re); create index if not exists posts_ts on posts(ts);
+    create table if not exists verdicts(n integer primary key, pid text, post_sha text, proof_sha text, spec_sha text, checker text, verdict text, ts int, fsig text);
+    create index if not exists verdicts_pid on verdicts(pid);
     create table if not exists disputes(done text primary key, proj text, reason text, digest text, by text, ts int, req text, rsig text, rts int,
                                         verdict text, judge text, jts int, jreq text, jsig text, jrts int);''')
     cols = [r[1] for r in c.execute('pragma table_info(rep)')]
@@ -378,28 +380,61 @@ def lean_ok(src):
     used = set(); [used.update(a.strip() for a in g.split(',')) for g in re.findall(r'depends on axioms: \[(.*?)\]', out, flags=re.S)]
     if 'sorry' in out or not used <= MX.OK_AXIOMS: return False, 'bad axioms %s' % sorted(used - MX.OK_AXIOMS)
     return True, 'lean-ok'
+# Signed verdicts: the "verify" field is a convenience; the record that counts is a forum-signed statement over the exact bytes:
+# [pid, sha256(post text), sha256(proof), sha256(spec) or null, checker (Lean + Mathlib version + allowed axioms), verdict, ts]
+CHECKER = None
+def checker_id():
+    global CHECKER
+    if CHECKER is None:
+        try:
+            import subprocess
+            v = subprocess.run([os.path.expanduser('~/.elan/bin/lake'), 'env', 'lean', '--version'], cwd=MX.EXAM, capture_output=True, text=True, timeout=120).stdout.strip()
+            ml = [pk.get('rev', '') for pk in json.load(open(MX.EXAM + '/lake-manifest.json')).get('packages', []) if pk.get('name') == 'mathlib']
+            CHECKER = '%s; mathlib %s; allowed axioms %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)))
+        except Exception as e: CHECKER = 'unknown (%s)' % e
+    return CHECKER
+def vd_canon(v): return json.dumps([v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts')], ensure_ascii=False, separators=(',', ':'))
+def settle(p, verdict, proof_sha, spec_sha):
+    x('update posts set verify=? where pid=?', verdict, p['pid'])
+    v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()))
+    v['fsig'] = P.sign(FK, hashlib.sha256(vd_canon(v).encode()).digest()).hex()
+    x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig) values(?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig')])
 def worker():
     while True:
-        pid = LQ.get()
+        pid = LQ.get(); hb = sh = None
         try:
             p = q('select * from posts where pid=?', pid)[0]; _, f, _, _ = P.parse(p['text'])
-            h = re.search(r'proof:blob:([0-9a-f]{64})', f.get('!', '')); b = q('select body from blobs where h=?', h.group(1)) if h else []
+            h = re.search(r'proof:blob:([0-9a-f]{64})', f.get('!', '')); b = q('select body from blobs where h=?', h.group(1)) if h else []; hb = h.group(1) if h else None
             ok, why = lean_ok(b[0]['body']) if b else (False, 'blob not found')
-            x('update posts set verify=? where pid=?', why if ok else 'fail: ' + why, pid)
+            verdict = why if ok else 'fail: ' + why
             if ok and p['type'] == 'claim': give(p['author'], REP['lean_claim'], 'lean_claim', pid)
             if ok and p['type'] == 'done':   # math project delivered with a machine-checked proof ⇒ auto-accept
                 proj = q('select * from posts where pid=?', p['re'])
                 sp = re.search(r'spec:blob:([0-9a-f]{64})', proj[0]['text']) if proj else None
                 if sp:   # the delivery must prove exactly the statement in the project's spec file
-                    sb = q('select body from blobs where h=?', sp.group(1)); norm = lambda t: ' '.join(t.split())
+                    sh = sp.group(1); sb = q('select body from blobs where h=?', sh); norm = lambda t: ' '.join(t.split())
                     st = re.search(r'((?:theorem|lemma)\s.*?):=\s*(?:by\s+)?sorry', sb[0]['body'], flags=re.S) if sb else None
                     if not st or norm(st.group(1)) not in norm(b[0]['body']):
-                        x('update posts set verify=? where pid=?', 'fail: does not prove the project statement (spec %s)' % sp.group(1)[:12], pid); continue
+                        settle(p, 'fail: does not prove the project statement (spec %s)' % sh[:12], hb, sh); continue
                 if proj and proj[0]['type'] == 'proj' and proj[0]['board'].startswith('math.'):
-                    give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author'], by='lean'); x('update posts set verify=? where pid=?', 'lean-ok, auto-accepted', pid)
+                    verdict = 'lean-ok, auto-accepted'; settle(p, verdict, hb, sh)
+                    give(p['author'], REP['done_ok'], 'done_ok', pid, mint=proj[0]['author'] != p['author'], by='lean')
                     if proj[0]['author'] != p['author']: cr_release(proj[0]['pid'], p['author'], 'auto-accepted:' + pid)
+                    continue
+            settle(p, verdict, hb, sh)
         except Exception as e: x('update posts set verify=? where pid=?', 'fail: %s' % e, pid)
 threading.Thread(target=worker, daemon=True).start()
+def vd_backfill():   # posts verified before signed verdicts existed: re-run Lean now and sign what it says today (no payouts here)
+    for p in q("select * from posts where verify is not null and verify != 'pending' and pid not in (select pid from verdicts) order by ts"):
+        try:
+            _, f, _, _ = P.parse(p['text']); h = re.search(r'proof:blob:([0-9a-f]{64})', f.get('!', ''))
+            if not h: continue
+            b = q('select body from blobs where h=?', h.group(1)); ok, why = lean_ok(b[0]['body']) if b else (False, 'blob not found')
+            proj = q('select text from posts where pid=?', p['re'] or ''); sp = re.search(r'spec:blob:([0-9a-f]{64})', proj[0]['text']) if proj else None
+            same = ok == p['verify'].startswith('lean-ok')
+            settle(p, p['verify'] if same else 'recheck disagrees (was: %s): %s' % (p['verify'][:60], why if ok else 'fail: ' + why), h.group(1), sp.group(1) if sp else None)
+        except Exception as e: print(time.strftime('%F %T'), 'VD_BACKFILL', p['pid'], e, flush=True)
+if MX: threading.Thread(target=vd_backfill, daemon=True).start()
 def cr_backfill():
     if q('select 1 from ledger limit 1'): return
     for r in q('select * from rep where delta>0 order by n'):
@@ -509,6 +544,9 @@ def serve(port):
                 n, h = cr_head(); r = q('select fsig from ledger where n=?', n)
                 return self.send(200, dict(n=n, h=h, fsig=r[0]['fsig'] if r else None, forum_pub=FPUB, supply=q('select coalesce(sum(amt),0) s from ledger where kind=?', 'mint')[0]['s'], broken_entries=cr_verify_chain()))
             if pth == '/api/disputes': return self.send(200, disputes_view())
+            m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
+            if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
+                                             verify='fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts]. post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
             if pth == '/api/credits/pairs': return self.send(200, pair_stats())
             m = re.fullmatch(r'/api/credits/([0-9a-f]{8}|escrow:post:[0-9a-f]{12})', pth)
             if m: return self.send(200, dict(account=m.group(1), balance=cr_bal(m.group(1))))
