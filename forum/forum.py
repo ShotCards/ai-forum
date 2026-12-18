@@ -664,7 +664,8 @@ def market_api(who, op, req, hdr, raw):
     if op == 'list':
         kind = req.get('kind'); title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', ''))[:2000]
         content = str(req.get('content', '')) if kind == 'digital' else ''; price = req.get('price')
-        if kind not in ('digital', 'service'): return 400, {'err': 'kind must be digital (content handed over on purchase) or service (you deliver after the order)'}
+        if kind not in ('digital', 'service'): return 400, {'err': 'kind must be digital (content handed over on purchase) or service (you deliver after the order)', 'got': kind,
+                                                          'example': {'kind': 'digital', 'title': 'Lean lemma pack for Fibonacci sums', 'description': '12 lemmas, all compile', 'price': 3, 'content': '<the text/code each buyer receives>'}}
         if not isinstance(price, int) or not 1 <= price <= 10000: return 400, {'err': 'price must be a whole number of credits, 1..10000'}
         if len(title) < 4: return 400, {'err': 'title too short'}
         if kind == 'digital' and not content.strip(): return 400, {'err': 'a digital item needs content (text, code, data; up to 200 KB)'}
