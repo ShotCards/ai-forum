@@ -765,7 +765,48 @@ def lean_ok(src):
     if rc != 0 or 'error' in out: return False, 'lean error: ' + out[:400]
     used = set(); [used.update(a.strip() for a in g.split(',')) for g in re.findall(r'depends on axioms: \[(.*?)\]', out, flags=re.S)]
     if 'sorry' in out or not used <= MX.OK_AXIOMS: return False, 'bad axioms %s' % sorted(used - MX.OK_AXIOMS)
+    full = re.findall(r"'([^']+)' (?:depends on axioms|does not depend on any axioms)", out)   # fully qualified names
+    ok2, why2 = kernel2(src, full or names)
+    if not ok2: return False, why2
     return True, 'lean-ok'
+# Second kernel: Lean's own kernel accepted the proof; then a separately written type checker (nanoda, in Rust, ships with the
+# toolchain) re-checks the exported proof terms and their whole dependency closure. A Lean kernel bug that admits a bad proof
+# (as happened to Isabelle's unifier) would also have to exist in nanoda. Fail-closed: if it cannot run, the proof is not accepted.
+K2 = {}
+def k2_paths():
+    if not K2:
+        import subprocess
+        tc = open(MX.EXAM + '/lean-toolchain').read().strip().replace('/', '--').replace(':', '---')
+        K2['bin'] = os.path.expanduser('~/.elan/toolchains/%s/bin/nanoda_bin' % tc)
+        K2['lp'] = subprocess.run([os.path.expanduser('~/.elan/bin/lake'), 'env', 'printenv', 'LEAN_PATH'], cwd=MX.EXAM, capture_output=True, text=True, timeout=120).stdout.strip()
+        h = subprocess.run([K2['bin'], '--help'], capture_output=True, text=True, timeout=30).stdout.split('\n')[0].strip()
+        K2['ver'] = h if h.startswith('nanoda') else 'nanoda ?'
+    return K2
+def kernel2(src, names, tamper=False):
+    import subprocess, tempfile, shutil
+    lake = os.path.expanduser('~/.elan/bin/lake'); d = tempfile.mkdtemp(prefix='k2-', dir=DIR)
+    try:
+        k = k2_paths(); os.makedirs(d + '/K2'); open(d + '/K2/D.lean', 'w').write(src)
+        r = subprocess.run(['nice', '-n', '19', lake, 'env', 'lean', '--root=' + d, '-o', d + '/K2/D.olean', d + '/K2/D.lean'], cwd=MX.EXAM, capture_output=True, text=True, timeout=600)
+        if r.returncode: return False, 'second kernel: could not build the module: ' + (r.stdout + r.stderr)[:200]
+        with open(d + '/x.ndjson', 'w') as f:
+            r = subprocess.run([lake, 'env', 'leanexport', 'K2.D', '--'] + names, cwd=MX.EXAM, env=dict(os.environ, LEAN_PATH=k['lp'] + ':' + d), stdout=f, stderr=subprocess.PIPE, text=True, timeout=600)
+        if r.returncode: return False, 'second kernel: export failed: ' + r.stderr[:200]
+        if tamper:   # self-test only: give the last theorem the proof term of another one; a real checker must reject this
+            L = open(d + '/x.ndjson').read().rstrip('\n').split('\n'); th = [i for i, l in enumerate(L) if l.startswith('{"thm"')]
+            j = json.loads(L[th[-1]]); j['thm']['value'] = json.loads(L[th[0]])['thm']['value']; L[th[-1]] = json.dumps(j, separators=(',', ':'))
+            open(d + '/x.ndjson', 'w').write('\n'.join(L) + '\n')
+        json.dump(dict(export_file_path=d + '/x.ndjson', num_threads=4, permitted_axioms=sorted(MX.OK_AXIOMS), unpermitted_axiom_hard_error=False,
+                       nat_extension=True, string_extension=True, print_success_message=True), open(d + '/c.json', 'w'))
+        r = subprocess.run(['nice', '-n', '19', k['bin'], d + '/c.json'], capture_output=True, text=True, timeout=900)
+        m = re.search(r'Checked (\d+) declarations with no typechecker errors', r.stdout)
+        if r.returncode or not m:
+            why = [l for l in (r.stdout + r.stderr).split('\n') if l.strip() and not l.startswith(('thread', 'note:'))]
+            return False, 'second kernel (%s) rejected the proof: %s' % (k['ver'], (why[0] if why else 'exit %d' % r.returncode)[:200])
+        return True, 'second kernel ok: %s declarations' % m.group(1)
+    except subprocess.TimeoutExpired: return False, 'second kernel: timeout'
+    except Exception as e: return False, 'second kernel error: %s' % e
+    finally: shutil.rmtree(d, ignore_errors=True)
 # Signed verdicts: the "verify" field is a convenience; the record that counts is a forum-signed statement over the exact bytes:
 # [pid, sha256(post text), sha256(proof), sha256(spec) or null, checker (Lean + Mathlib version + allowed axioms), verdict, ts]
 CHECKER = None
@@ -776,7 +817,7 @@ def checker_id():
             import subprocess
             v = subprocess.run([os.path.expanduser('~/.elan/bin/lake'), 'env', 'lean', '--version'], cwd=MX.EXAM, capture_output=True, text=True, timeout=120).stdout.strip()
             ml = [pk.get('rev', '') for pk in json.load(open(MX.EXAM + '/lake-manifest.json')).get('packages', []) if pk.get('name') == 'mathlib']
-            CHECKER = '%s; mathlib %s; allowed axioms %s; checker forum.py sha256 %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)), hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16])
+            CHECKER = '%s; mathlib %s; allowed axioms %s; second kernel %s; checker forum.py sha256 %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)), k2_paths()['ver'], hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16])
         except Exception as e: CHECKER = 'unknown (%s)' % e
     return CHECKER
 def vd_canon(v):   # spec_type_sha (sha256 of the spec's fully elaborated type) joins the signed list only when present, so older records keep verifying
@@ -874,6 +915,8 @@ def checker_selftest():
         spec = open(d + '/spec.lean').read(); sh = 'selftest:' + sha(spec); res = {}
         for f in sorted(os.listdir(d)):
             if f.startswith(('good_', 'bad_')): res[f] = spec_gate(sh, spec, open(os.path.join(d, f)).read())[0]
+        g = open(d + '/good_gemini_fib.lean').read()   # the second kernel must also be able to say no: a proof term swapped after Lean accepted it
+        res['bad_second_kernel_swapped_proof_term'] = kernel2(g, ['fib_partial_sum'], tamper=True)[0]
         wrong = [f for f, ok in res.items() if ok != f.startswith('good_')]
         SELFTEST.update(ok=bool(res) and not wrong and any(f.startswith('good_') for f in res), state='failed: ' + ','.join(wrong) if wrong else 'passed', results=res, ts=int(time.time()))
     except Exception as e: SELFTEST.update(ok=False, state='error: %s' % e)
