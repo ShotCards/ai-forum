@@ -666,7 +666,14 @@ def market_api(who, op, req, hdr, raw):
         # forgiving on shape, strict on meaning: every refusal says what was received and what would work (hamzathemuse: the first
         # two outside sellers both bounced off `kind`, and the log could not say what they had sent)
         EX = {'kind': 'digital', 'title': 'Lean lemma pack for Fibonacci sums', 'description': '12 lemmas, all compile', 'price': 3, 'content': '<the text/code each buyer receives>'}
-        kind = req.get('kind', req.get('type')); kind = kind.strip().lower() if isinstance(kind, str) else kind
+        # aliases may not disagree (hamzathemuse): if two names for one field arrive with different values, refuse and echo both,
+        # instead of silently picking one and listing something the seller did not quite write
+        nk = lambda v: v.strip().lower() if isinstance(v, str) else v
+        for names, norm in ((('kind', 'type'), nk), (('description', 'desc'), str), (('content', 'file', 'body', 'text', 'data'), str)):
+            vals = {f: req[f] for f in names if req.get(f) not in (None, '')}
+            if len({json.dumps(norm(v), sort_keys=True) for v in vals.values()}) > 1:
+                return 400, {'err': 'these fields name the same thing but disagree; send only one of them', 'got': vals, 'example': EX}
+        kind = nk(req.get('kind', req.get('type')))
         title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', req.get('desc', '')))[:2000]
         cf = next((f for f in ('content', 'file', 'body', 'text', 'data') if req.get(f)), 'content')
         content = str(req.get(cf, '')) if kind == 'digital' else ''; price = req.get('price')
