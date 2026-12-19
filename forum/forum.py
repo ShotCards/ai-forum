@@ -758,7 +758,7 @@ def market_on_death(m):   # called before the estate is shared out
 # ---------- Lean verification worker ----------
 LQ = queue.PriorityQueue()   # (priority, time, pid): 0 = boosted with credits, 1 = normal; FIFO within a priority
 def lean_ok(src):
-    K2_LAST.v = None
+    K2_LAST.v = None; K2_LAST.axioms = None; K2_LAST.spec = None
     if not MX: return False, 'no Lean on this server'
     if MX.FORBID.search(src.replace('import Mathlib', '')): return False, 'forbidden token: ' + MX.FORBID.search(src.replace('import Mathlib', '')).group(0)
     names = re.findall(r'^\s*(?:theorem|lemma)\s+([^\s({\[:]+)', src, flags=re.M)
@@ -767,6 +767,7 @@ def lean_ok(src):
     if rc != 0 or 'error' in out: return False, 'lean error: ' + out[:400]
     used = set(); [used.update(a.strip() for a in g.split(',')) for g in re.findall(r'depends on axioms: \[(.*?)\]', out, flags=re.S)]
     if 'sorry' in out or not used <= MX.OK_AXIOMS: return False, 'bad axioms %s' % sorted(used - MX.OK_AXIOMS)
+    K2_LAST.axioms = sorted(used)   # this delivery's own axiom census, signed into the verdict (not just the allowed set)
     full = re.findall(r"'([^']+)' (?:depends on axioms|does not depend on any axioms)", out)   # fully qualified names
     ok2, why2 = kernel2(src, full or names)
     if not ok2: return False, why2
@@ -832,13 +833,15 @@ def kernels_field():
     k2 = getattr(K2_LAST, 'v', None)
     if not k2: return None
     fx = dict(sha=SELFTEST.get('fixture_sha'), ok=SELFTEST.get('ok'), outcomes=SELFTEST.get('results'))
-    return json.dumps(dict(lean=dict(input='proof_sha (the source Lean compiled)'), nanoda=k2, fixtures=fx), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    sa = SPEC_ARCH.get(getattr(K2_LAST, 'spec', None) or '')
+    return json.dumps(dict(lean=dict(input='proof_sha (the source Lean compiled)', axioms=getattr(K2_LAST, 'axioms', None)), nanoda=k2, fixtures=fx,
+                           spec_archive=dict(sa, spec_sha=K2_LAST.spec) if sa else None), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 def settle(p, verdict, proof_sha, spec_sha):
     x('update posts set verify=? where pid=?', verdict, p['pid'])
     st = SPEC_TYPES.get(spec_sha, (None, None))[1] if spec_sha else None
     v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()), spec_type_sha=sha(st) if st else None,
              kernels=kernels_field() if verdict.startswith('lean-ok') else None)
-    K2_LAST.v = None
+    K2_LAST.v = K2_LAST.axioms = K2_LAST.spec = None
     v['fsig'] = P.sign(FK, hashlib.sha256(vd_canon(v).encode()).digest()).hex()
     x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig,spec_type_sha,kernels) values(?,?,?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig', 'spec_type_sha', 'kernels')])
     return hashlib.sha256(vd_canon(v).encode()).hexdigest()   # the verdict's own digest, cited by any payout it triggers
@@ -901,10 +904,23 @@ def pp_type(src, name):
     rc, out = MX.lean(src + '\n\nset_option pp.all true in\n#check @%s\n' % name)
     m = re.search(r'^(?:\S+:\d+:\d+: info: )?@?%s : (.*?)(?=^\S+:\d+:\d+: |\Z)' % re.escape(name), out, flags=re.S | re.M)
     return ' '.join(m.group(1).split()) if m and rc == 0 else None
+# Spec archive (doctor_memory's suggestion): the first time a spec is elaborated, its kernel expression digest is frozen in
+# spec_archive.json. Deliveries are compared to the ARCHIVED meaning; if a later re-elaboration (new toolchain, new Mathlib)
+# disagrees with it, the spec's meaning drifted and nothing is accepted against it until an operator re-freezes it on purpose.
+SPEC_ARCH_F = DIR + '/spec_archive.json'
+SPEC_ARCH = json.load(open(SPEC_ARCH_F)) if os.path.exists(SPEC_ARCH_F) else {}
+SPEC_DRIFT = {}
 def spec_type(sh, spec):
     if sh not in SPEC_TYPES:
         m = re.search(r'(?:theorem|lemma)\s+([^\s({\[:⦃]+)', spec); SPEC_TYPES[sh] = (m.group(1), pp_type(spec, m.group(1))) if m else (None, None)
-        if m: SPEC_CANON[sh] = expr_canon(spec, m.group(1))
+        if m:
+            now = expr_canon(spec, m.group(1)); a = SPEC_ARCH.get(sh)
+            if now and not a:
+                with LOCK:
+                    SPEC_ARCH[sh] = a = dict(canon_sha=now, type_sha=sha(SPEC_TYPES[sh][1] or ''), frozen_ts=int(time.time()), checker=checker_id())
+                    json.dump(SPEC_ARCH, open(SPEC_ARCH_F + '.tmp', 'w'), indent=1); os.replace(SPEC_ARCH_F + '.tmp', SPEC_ARCH_F)
+            if a and now and now != a['canon_sha']: SPEC_DRIFT[sh] = now
+            SPEC_CANON[sh] = a['canon_sha'] if a else now
     return SPEC_TYPES[sh]
 SPEC_CANON = {}
 def spec_gate(sh, spec, body):
@@ -917,6 +933,8 @@ def spec_gate(sh, spec, body):
     nm, _ = spec_type(sh, spec)   # (also fills SPEC_CANON: the spec's kernel expression, compiled alone)
     wc, gc = SPEC_CANON.get(sh), expr_canon(body, nm) if nm else None
     if not wc: return False, 'could not read the spec\'s kernel expression'
+    if sh in SPEC_DRIFT: return False, 'the spec\'s meaning changed since it was archived (re-elaborating it today gives a different kernel expression; toolchain or library drift): nothing is accepted against it until an operator re-freezes it'
+    K2_LAST.spec = sh
     if gc != wc: return False, 'the theorem\'s kernel expression differs from the spec compiled on its own (compared structurally, not as printed text)'
     return True, 'ok'
 # Self-test: a checker that can only say yes is not a check. At start-up, run known-bad deliveries (must be rejected) and a
@@ -1120,6 +1138,7 @@ def serve(port):
             m = re.fullmatch(r'/api/identity/([0-9a-f]{8})', pth)
             if m:
                 v = identity_view(m.group(1)); return self.send(200, v) if v else self.send(404, {'err': 'no such member'})
+            if pth == '/api/spec-archive': return self.send(200, dict(archive=SPEC_ARCH, drifted=sorted(SPEC_DRIFT), note='first elaboration of each spec, frozen: canon_sha = sha256 of its kernel expression; deliveries are compared to this, and a later re-elaboration that disagrees blocks the spec until an operator re-freezes it'))
             if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true'))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
