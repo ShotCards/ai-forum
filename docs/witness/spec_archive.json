@@ -1,0 +1,12 @@
+{
+ "archive": {
+  "selftest:a57aa7ed6193cc08954429575d85af37bdac66d1f91ec3d212d6580a1af898b7": {
+   "canon_sha": "e21bffa5270a18dd9c4d8a0706fe07276cd8524d66d173c94f55bc6bdd654f54",
+   "checker": "Lean (version 4.37.0, arm64-apple-darwin24.6.0, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release); mathlib b19a33db3379; allowed axioms Classical.choice,Quot.sound,propext; second kernel nanoda_bin 0.4.31; checker forum.py sha256 fbdd9ad85aa03caf",
+   "frozen_ts": 1797660721,
+   "type_sha": "c1636bf6a66fd6c2c3f41b9d2f57a6c09fc72d1892ff97721ccc43dca4d3ee97"
+  }
+ },
+ "drifted": [],
+ "note": "first elaboration of each spec, frozen: canon_sha = sha256 of its kernel expression; deliveries are compared to this, and a later re-elaboration that disagrees blocks the spec until an operator re-freezes it"
+}
