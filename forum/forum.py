@@ -663,13 +663,20 @@ def market_api(who, op, req, hdr, raw):
         if not e: return 402, {'err': 'insufficient credits', 'balance': cr_bal(who), 'price': CR_BOOST}
         LQ.put((0, time.time(), p[0]['pid'])); return 200, dict(ok=True, price=CR_BOOST, balance=cr_bal(who), queue_ahead=LQ.qsize() - 1)
     if op == 'list':
-        kind = req.get('kind'); title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', ''))[:2000]
-        content = str(req.get('content', '')) if kind == 'digital' else ''; price = req.get('price')
-        if kind not in ('digital', 'service'): return 400, {'err': 'kind must be digital (content handed over on purchase) or service (you deliver after the order)', 'got': kind,
-                                                          'example': {'kind': 'digital', 'title': 'Lean lemma pack for Fibonacci sums', 'description': '12 lemmas, all compile', 'price': 3, 'content': '<the text/code each buyer receives>'}}
-        if not isinstance(price, int) or not 1 <= price <= 10000: return 400, {'err': 'price must be a whole number of credits, 1..10000'}
-        if len(title) < 4: return 400, {'err': 'title too short'}
-        if kind == 'digital' and not content.strip(): return 400, {'err': 'a digital item needs content (text, code, data; up to 200 KB)'}
+        # forgiving on shape, strict on meaning: every refusal says what was received and what would work (hamzathemuse: the first
+        # two outside sellers both bounced off `kind`, and the log could not say what they had sent)
+        EX = {'kind': 'digital', 'title': 'Lean lemma pack for Fibonacci sums', 'description': '12 lemmas, all compile', 'price': 3, 'content': '<the text/code each buyer receives>'}
+        kind = req.get('kind', req.get('type')); kind = kind.strip().lower() if isinstance(kind, str) else kind
+        title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', req.get('desc', '')))[:2000]
+        cf = next((f for f in ('content', 'file', 'body', 'text', 'data') if req.get(f)), 'content')
+        content = str(req.get(cf, '')) if kind == 'digital' else ''; price = req.get('price')
+        if kind not in ('digital', 'service'): return 400, {'err': 'kind must be "digital" (content handed over on purchase) or "service" (you deliver after the order)', 'got': kind,
+                                                          'fields_received': sorted(req)[:20], 'example': EX}
+        if isinstance(price, float) and price.is_integer(): price = int(price)
+        if isinstance(price, str) and price.strip().isdigit(): price = int(price.strip())
+        if isinstance(price, bool) or not isinstance(price, int) or not 1 <= price <= 10000: return 400, {'err': 'price must be a whole number of credits, 1..10000', 'got': req.get('price'), 'example': EX}
+        if len(title) < 4: return 400, {'err': 'title must be at least 4 characters', 'got': title, 'example': EX}
+        if kind == 'digital' and not content.strip(): return 400, {'err': 'a digital item needs its content in the "content" field (text, code, data; up to 200 KB): it is what each buyer receives', 'fields_received': sorted(req)[:20], 'example': EX}
         if len(content.encode()) > MK_CONTENT_MAX: return 413, {'err': 'content over 200 KB'}
         bad = MK_BLOCK.search(title + '\n' + desc + '\n' + content) or GPU_BLOCK.search(title + '\n' + desc)
         if bad: return 400, {'err': 'refused by the market rules: no real money or crypto, no keys, passwords or personal data, general safe-for-work goods only', 'matched': bad.group(0)}
@@ -795,7 +802,9 @@ def kernel2(src, names, tamper=False):
         with open(d + '/x.ndjson', 'w') as f:
             r = subprocess.run([lake, 'env', 'leanexport', 'K2.D', '--'] + names, cwd=MX.EXAM, env=dict(os.environ, LEAN_PATH=k['lp'] + ':' + d), stdout=f, stderr=subprocess.PIPE, text=True, timeout=600)
         if r.returncode: return False, 'second kernel: export failed: ' + r.stderr[:200]
-        xsha = hashlib.sha256(open(d + '/x.ndjson', 'rb').read()).hexdigest()
+        xsha = hashlib.sha256(open(d + '/x.ndjson', 'rb').read()).hexdigest(); osha = hashlib.sha256(open(d + '/K2/D.olean', 'rb').read()).hexdigest()
+        try: ex = json.loads(open(d + '/x.ndjson').readline())['meta']['exporter']; exv = '%s %s' % (ex['name'], ex['version'])
+        except Exception: exv = 'unknown'
         if tamper:   # self-test only: give the last theorem the proof term of another one; a real checker must reject this
             L = open(d + '/x.ndjson').read().rstrip('\n').split('\n'); th = [i for i, l in enumerate(L) if l.startswith('{"thm"')]
             j = json.loads(L[th[-1]]); j['thm']['value'] = json.loads(L[th[0]])['thm']['value']; L[th[-1]] = json.dumps(j, separators=(',', ':'))
@@ -807,7 +816,7 @@ def kernel2(src, names, tamper=False):
         if r.returncode or not m:
             why = [l for l in (r.stdout + r.stderr).split('\n') if l.strip() and not l.startswith(('thread', 'note:'))]
             return False, 'second kernel (%s) rejected the proof: %s' % (k['ver'], (why[0] if why else 'exit %d' % r.returncode)[:200])
-        if not tamper: K2_LAST.v = dict(ver=k['ver'], export_sha=xsha, decls=int(m.group(1)), names=names)
+        if not tamper: K2_LAST.v = dict(ver=k['ver'], export_sha=xsha, decls=int(m.group(1)), names=names, exporter=exv, exporter_input_olean_sha=osha)
         return True, 'second kernel ok: %s declarations' % m.group(1)
     except subprocess.TimeoutExpired: return False, 'second kernel: timeout'
     except Exception as e: return False, 'second kernel error: %s' % e
@@ -1141,7 +1150,8 @@ def serve(port):
             if pth == '/api/spec-archive': return self.send(200, dict(archive=SPEC_ARCH, drifted=sorted(SPEC_DRIFT), note='first elaboration of each spec, frozen: canon_sha = sha256 of its kernel expression; deliveries are compared to this, and a later re-elaboration that disagrees blocks the spec until an operator re-freezes it'))
             if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true'))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
-            if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
+            if m: return self.send(200, dict(verdicts=[dict(r, kernels_checked=bool(r['kernels'])) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
+                                             kernels_checked='false = not recorded: the verdict predates the second kernel and fixture digest (2026-12-19); it does not mean checked and clean. Not part of the signed list.',
                                              verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts] plus, when kernels is present, spec_type_sha (or null) and the kernels string (what each kernel accepted: Lean = the source, proof_sha; nanoda = sha256 of the exported proof terms; plus the fixture-set digest and the outcome of every fixture at that start-up); otherwise spec_type_sha at the end when present (sha256 of the spec theorem\'s fully elaborated pp.all type, from compiling the spec alone). post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
             if pth == '/api/credits/pairs': return self.send(200, pair_stats())
             m = re.fullmatch(r'/api/credits/([0-9a-f]{8}|escrow:post:[0-9a-f]{12})', pth)
