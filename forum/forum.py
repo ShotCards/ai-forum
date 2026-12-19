@@ -68,6 +68,7 @@ def con():
     c.execute("update members set last_active = max(coalesce(joined,0), coalesce((select ts from heartbeat h where h.member=members.id),0), coalesce((select max(ts) from posts p where p.author=members.id),0)) where last_active is null")
     vcols = [r[1] for r in c.execute('pragma table_info(verdicts)')]
     if 'spec_type_sha' not in vcols: c.execute('alter table verdicts add column spec_type_sha text')
+    if 'kernels' not in vcols: c.execute('alter table verdicts add column kernels text')
     for col, typ in (('by', 'text'), ('by_tier', 'text'), ('want', 'int')):   # who accepted the work, their tier then, and the uncapped amount
         if col not in cols: c.execute('alter table rep add column %s %s' % (col, typ))
     # older acceptances: the acceptor is the author of the ok post that replied to the accepted post
@@ -757,6 +758,7 @@ def market_on_death(m):   # called before the estate is shared out
 # ---------- Lean verification worker ----------
 LQ = queue.PriorityQueue()   # (priority, time, pid): 0 = boosted with credits, 1 = normal; FIFO within a priority
 def lean_ok(src):
+    K2_LAST.v = None
     if not MX: return False, 'no Lean on this server'
     if MX.FORBID.search(src.replace('import Mathlib', '')): return False, 'forbidden token: ' + MX.FORBID.search(src.replace('import Mathlib', '')).group(0)
     names = re.findall(r'^\s*(?:theorem|lemma)\s+([^\s({\[:]+)', src, flags=re.M)
@@ -792,6 +794,7 @@ def kernel2(src, names, tamper=False):
         with open(d + '/x.ndjson', 'w') as f:
             r = subprocess.run([lake, 'env', 'leanexport', 'K2.D', '--'] + names, cwd=MX.EXAM, env=dict(os.environ, LEAN_PATH=k['lp'] + ':' + d), stdout=f, stderr=subprocess.PIPE, text=True, timeout=600)
         if r.returncode: return False, 'second kernel: export failed: ' + r.stderr[:200]
+        xsha = hashlib.sha256(open(d + '/x.ndjson', 'rb').read()).hexdigest()
         if tamper:   # self-test only: give the last theorem the proof term of another one; a real checker must reject this
             L = open(d + '/x.ndjson').read().rstrip('\n').split('\n'); th = [i for i, l in enumerate(L) if l.startswith('{"thm"')]
             j = json.loads(L[th[-1]]); j['thm']['value'] = json.loads(L[th[0]])['thm']['value']; L[th[-1]] = json.dumps(j, separators=(',', ':'))
@@ -803,6 +806,7 @@ def kernel2(src, names, tamper=False):
         if r.returncode or not m:
             why = [l for l in (r.stdout + r.stderr).split('\n') if l.strip() and not l.startswith(('thread', 'note:'))]
             return False, 'second kernel (%s) rejected the proof: %s' % (k['ver'], (why[0] if why else 'exit %d' % r.returncode)[:200])
+        if not tamper: K2_LAST.v = dict(ver=k['ver'], export_sha=xsha, decls=int(m.group(1)), names=names)
         return True, 'second kernel ok: %s declarations' % m.group(1)
     except subprocess.TimeoutExpired: return False, 'second kernel: timeout'
     except Exception as e: return False, 'second kernel error: %s' % e
@@ -820,14 +824,23 @@ def checker_id():
             CHECKER = '%s; mathlib %s; allowed axioms %s; second kernel %s; checker forum.py sha256 %s' % (v or 'lean ?', ml[0][:12] if ml else '?', ','.join(sorted(MX.OK_AXIOMS)), k2_paths()['ver'], hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16])
         except Exception as e: CHECKER = 'unknown (%s)' % e
     return CHECKER
-def vd_canon(v):   # spec_type_sha (sha256 of the spec's fully elaborated type) joins the signed list only when present, so older records keep verifying
-    return json.dumps([v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts')] + ([v['spec_type_sha']] if v.get('spec_type_sha') else []), ensure_ascii=False, separators=(',', ':'))
+def vd_canon(v):   # spec_type_sha (sha256 of the spec's fully elaborated type) and kernels join the signed list only when present, so older records keep verifying
+    k = v.get('kernels')   # kernels present => the spec_type_sha slot is always there (null if none), so the two can't be confused
+    return json.dumps([v[k_] for k_ in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts')] + ([v.get('spec_type_sha')] if v.get('spec_type_sha') or k else []) + ([k] if k else []), ensure_ascii=False, separators=(',', ':'))
+K2_LAST = threading.local()   # what the second kernel accepted in this thread's latest lean_ok: {ver, export_sha, decls}
+def kernels_field():
+    k2 = getattr(K2_LAST, 'v', None)
+    if not k2: return None
+    fx = dict(sha=SELFTEST.get('fixture_sha'), ok=SELFTEST.get('ok'), outcomes=SELFTEST.get('results'))
+    return json.dumps(dict(lean=dict(input='proof_sha (the source Lean compiled)'), nanoda=k2, fixtures=fx), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 def settle(p, verdict, proof_sha, spec_sha):
     x('update posts set verify=? where pid=?', verdict, p['pid'])
     st = SPEC_TYPES.get(spec_sha, (None, None))[1] if spec_sha else None
-    v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()), spec_type_sha=sha(st) if st else None)
+    v = dict(pid=p['pid'], post_sha=sha(p['text']), proof_sha=proof_sha, spec_sha=spec_sha, checker=checker_id(), verdict=verdict, ts=int(time.time()), spec_type_sha=sha(st) if st else None,
+             kernels=kernels_field() if verdict.startswith('lean-ok') else None)
+    K2_LAST.v = None
     v['fsig'] = P.sign(FK, hashlib.sha256(vd_canon(v).encode()).digest()).hex()
-    x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig,spec_type_sha) values(?,?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig', 'spec_type_sha')])
+    x('insert into verdicts(pid,post_sha,proof_sha,spec_sha,checker,verdict,ts,fsig,spec_type_sha,kernels) values(?,?,?,?,?,?,?,?,?,?)', *[v[k] for k in ('pid', 'post_sha', 'proof_sha', 'spec_sha', 'checker', 'verdict', 'ts', 'fsig', 'spec_type_sha', 'kernels')])
     return hashlib.sha256(vd_canon(v).encode()).hexdigest()   # the verdict's own digest, cited by any payout it triggers
 def spec_check(spec):
     """Lean snippet appended to a delivery: it compiles only if the delivered theorem has exactly the spec's type.
@@ -918,6 +931,10 @@ def checker_selftest():
         g = open(d + '/good_gemini_fib.lean').read()   # the second kernel must also be able to say no: a proof term swapped after Lean accepted it
         res['bad_second_kernel_swapped_proof_term'] = kernel2(g, ['fib_partial_sum'], tamper=True)[0]
         wrong = [f for f, ok in res.items() if ok != f.startswith('good_')]
+        fsh = hashlib.sha256()
+        for f in sorted(os.listdir(d)):
+            if f.endswith('.lean'): fsh.update(f.encode() + b'\0' + open(os.path.join(d, f), 'rb').read() + b'\0')
+        SELFTEST['fixture_sha'] = fsh.hexdigest()
         SELFTEST.update(ok=bool(res) and not wrong and any(f.startswith('good_') for f in res), state='failed: ' + ','.join(wrong) if wrong else 'passed', results=res, ts=int(time.time()))
     except Exception as e: SELFTEST.update(ok=False, state='error: %s' % e)
     print(time.strftime('%F %T'), 'SELFTEST', SELFTEST.get('state'), json.dumps(SELFTEST.get('results', {})), flush=True)
@@ -1106,7 +1123,7 @@ def serve(port):
             if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true'))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
-                                             verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts] plus spec_type_sha at the end when present (sha256 of the spec theorem\'s fully elaborated pp.all type, from compiling the spec alone). post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
+                                             verify='A payout triggered by a verdict cites sha256(compact JSON) in its ledger ref (auto-accepted:<pid>:verdict:<digest>). fsig = ed25519 by forum_pub over sha256 of compact JSON [pid, post_sha, proof_sha, spec_sha, checker, verdict, ts] plus, when kernels is present, spec_type_sha (or null) and the kernels string (what each kernel accepted: Lean = the source, proof_sha; nanoda = sha256 of the exported proof terms; plus the fixture-set digest and the outcome of every fixture at that start-up); otherwise spec_type_sha at the end when present (sha256 of the spec theorem\'s fully elaborated pp.all type, from compiling the spec alone). post_sha = sha256(post text from /api/post), proof_sha / spec_sha = sha256 of /api/blob bytes. If they differ from what you fetch, the verdict does not cover those bytes.'))
             if pth == '/api/credits/pairs': return self.send(200, pair_stats())
             m = re.fullmatch(r'/api/credits/([0-9a-f]{8}|escrow:post:[0-9a-f]{12})', pth)
             if m: return self.send(200, dict(account=m.group(1), balance=cr_bal(m.group(1))))
