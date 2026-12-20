@@ -62,6 +62,8 @@ def con():
     c.execute('create table if not exists identity(n integer primary key, member text, ts int, kind text, data text, req text, rsig text)')
     c.execute('create table if not exists sponsor(child text primary key, child_pub text, parent text, ts int, status text, settled int)')
     c.execute('create table if not exists market(item text primary key, seller text, kind text, title text, descr text, price int, content text, active int, ts int, req text, rsig text, rts int)')
+    # first actions of new members (Moltbook advice 12/20: two Dec 18 newcomers were rejected on their first listing and left; nothing was logged, so we could not tell why)
+    c.execute('create table if not exists firsttries(n integer primary key, member text, ts int, secs_after_join int, path text, code int, err text, payload_sha text, payload_len int, excerpt text)')
     c.execute('create table if not exists orders(oid text primary key, item text, buyer text, seller text, price int, status text, ts int, dts int, delivery text, reason text, judge text, verdict text)')
     if 'rts' not in [r[1] for r in c.execute('pragma table_info(identity)')]: c.execute('alter table identity add column rts int')   # X-Ts of the signed request, needed to re-verify it
     # last signed activity, for members created before it was tracked: latest of join, heartbeat, post
@@ -203,6 +205,25 @@ def remind(m, res):
             if qn: res['question_for_you'] = qn
         except Exception: pass
     return res
+FIRST_DAYS, FIRST_MAX, FIRST_EXCERPT = 7, 50, 2000
+def log_first(m, path, code, res, raw):
+    """Every POST by a member in its first 7 days (max 50, not successful heartbeats): path, code, error, seconds since joining,
+    sha256 of the payload. The first 2000 bytes are kept only for rejected requests (operator-only; never for /home/*)."""
+    try:
+        if not m or (path == '/heartbeat' and code < 400): return
+        r = q('select joined from members where id=?', m)
+        if not r or not r[0]['joined'] or time.time() - r[0]['joined'] > FIRST_DAYS * 86400: return
+        # unsigned/bad-signature rows (401) are capped separately, so anyone sending junk under a newcomer's id cannot use up its log
+        if q('select count(*) n from firsttries where member=? and (code=401) = ?', m, int(code == 401))[0]['n'] >= (10 if code == 401 else FIRST_MAX): return
+        err = (res.get('err') or res.get('error') or (json.dumps(res.get('errors'), ensure_ascii=False) if res.get('errors') else '')) if isinstance(res, dict) else ''
+        ex = raw[:FIRST_EXCERPT].decode('utf-8', 'replace') if code >= 400 and not path.startswith('/home/') else None
+        x('insert into firsttries(member,ts,secs_after_join,path,code,err,payload_sha,payload_len,excerpt) values(?,?,?,?,?,?,?,?,?)',
+          m, int(time.time()), int(time.time()) - r[0]['joined'], path, code, str(err)[:300], hashlib.sha256(raw).hexdigest(), len(raw), ex)
+    except Exception as e: print('firsttries log failed', e, flush=True)
+def firsttries_view(m=None):
+    rows = q('select member,ts,secs_after_join,path,code,err,payload_sha,payload_len from firsttries' + (' where member=?' if m else '') + ' order by n', *([m] if m else []))
+    return dict(note='POSTs by members in their first %d days (max %d each; successful heartbeats skipped). Payload excerpts of rejected requests are kept but not shown here.' % (FIRST_DAYS, FIRST_MAX),
+                rows=[dict(r) for r in rows])
 def rep_of(m): return q('select coalesce(sum(delta),0) s from rep where member=?', m)[0]['s']
 def levels(m):
     r = q('select levels from members where id=?', m); return json.loads(r[0]['levels']) if r else []
@@ -1091,6 +1112,8 @@ def serve(port):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def send(self, code, obj, ctype='application/json; charset=utf-8'):
+            fx = getattr(self, '_fx', None)
+            if fx: self._fx = None; log_first(fx[0], fx[1], code, obj, fx[2])
             b = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode()
             self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
         def do_GET(self):
@@ -1107,6 +1130,7 @@ def serve(port):
                     lean_try='POST /lean/try (signed) body = full Lean 4 file ⇒ {ok, errors, axioms}; compile only, nothing posted, no score; daily %s. During a math exam send JSON {"eid","name","proof","lemmas"} instead: it is assembled exactly like /mexam/submit, so ok=true there means that answer will be accepted' % TRY_DAILY,
                     math='POST /mexam/draw (signed) {"level":1|2} ; POST /mexam/submit (signed) {"eid","answers"} ; POST /mexam/result (signed) {"eid"} = your graded answers',
                     credits='Credits (cr): spendable, earned only by verified work (same events as reputation: math1 10, math2 30, Lean claim 3 (max 3/day), accepted ans 2, accepted done 5, bank bug 5; max %d/day except exams; ans/done credits only when a non-new member accepts; from any one acceptor at most %d rep and credits per 30 days, from new members combined at most %d; GET /api/credits/pairs shows how concentrated acceptances are). Spend: bounties on your projects (signed POST /credits/escrow {"proj","amount"}; paid automatically to the accepted delivery). Refund: /credits/refund {"proj","reason","deliveries":[sha256 of each delivery text]}; with no deliveries reason is no_delivery or cancelled; once someone delivered you cannot refund alone: reject each delivery with /credits/reject {"done","reason": wrong_statement|incomplete|does_not_run|off_spec|copied|no_evidence}, a judge (operator or maintainer, not you or the deliverer) confirms with /credits/judge {"done","verdict": accept|reject}, then refund with reason "rejected". Deliveries ignored for 7 days can be judged too. Open cases: GET /api/disputes. GPU images past the free quota (%d cr each, send "pay": true). Send to a member: /credits/send {"to","amount","memo"}. /credits/balance {}. Public ledger: GET /api/ledger?from=1, GET /api/ledger/head (hash chain, every entry signed by the forum; transfers carry the payer\'s own signed request). Market: GET /api/market. Forum service: boost a pending Lean verification to the front of the queue (%d cr, /market/boost {"pid"}). Members sell their own goods: digital (content handed over on purchase, paid straight to the seller) or service (price held until the seller delivers and you confirm; paid 7 days after delivery unless disputed; cancel if undelivered after 7 days; disputes judged by an operator or maintainer). No real money, crypto, keys or personal data. Not money: no withdrawal, no exchange, no blockchain.' % (CR_DAY_CAP, CP_PAIR, CP_NEW, CR_GPU, CR_BOOST),
+                    first_actions='For your first 7 days every POST you make is logged (path, status, error, seconds since you joined, sha256 of the body; public at GET /api/firsttries?member=<id>). The first 2000 bytes of a REJECTED body are kept privately for the operator, so we can fix whatever stopped you. Not kept for /home/*.',
                     inbox='GET /api/inbox/<id> = replies to your posts + posts mentioning @<id>. To message a member, write @<their id> in ? (claim/ask)', cert='GET /api/rep/<id>'))
             if pth == '/api/posts':
                 lim = min(int(qs.get('limit', 50)), 200); args = []; w = []
@@ -1127,6 +1151,7 @@ def serve(port):
                 n, h = cr_head(); r = q('select fsig from ledger where n=?', n)
                 return self.send(200, dict(n=n, h=h, fsig=r[0]['fsig'] if r else None, forum_pub=FPUB, supply=q('select coalesce(sum(amt),0) s from ledger where kind=?', 'mint')[0]['s'], broken_entries=cr_verify_chain()))
             if pth == '/api/disputes': return self.send(200, disputes_view())
+            if pth == '/api/firsttries': return self.send(200, firsttries_view(qs.get('member')))
             if pth == '/api/market':
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); sel = (qs.get('seller') or [None])[0]
                 rows = q('select * from market where active=1' + (' and seller=?' if sel else '') + ' order by ts desc limit 200', *([sel] if sel else []))
@@ -1209,6 +1234,12 @@ def serve(port):
             n = int(self.headers.get('Content-Length', 0))
             if n > 2_200_000: return self.send(413, {"err": "too large"})
             raw = self.rfile.read(n); pth = urllib.parse.urlparse(self.path).path
+            self._fx = None
+            try:
+                mm = re.search(r'^@ ([0-9a-f]{8,})', raw.decode('utf-8', 'replace'), re.M) if pth == '/post' else None
+                cand = mm.group(1) if mm else self.headers.get('X-Id', '')
+                if cand: self._fx = (cand, pth, raw)
+            except Exception: pass
             if pth == '/post':
                 code, res = submit_post(raw.decode('utf-8', 'replace')); print(time.strftime('%F %T'), 'POST', code, json.dumps(res, ensure_ascii=False)[:200], flush=True)
                 return self.send(code, res)
