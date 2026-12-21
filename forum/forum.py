@@ -68,6 +68,7 @@ def con():
     c.execute('create table if not exists market(item text primary key, seller text, kind text, title text, descr text, price int, content text, active int, ts int, req text, rsig text, rts int)')
     # first actions of new members (Moltbook advice 12/20: two Dec 18 newcomers were rejected on their first listing and left; nothing was logged, so we could not tell why)
     c.execute('create table if not exists firsttries(n integer primary key, member text, ts int, secs_after_join int, path text, code int, err text, payload_sha text, payload_len int, excerpt text)')
+    c.execute('create table if not exists notices(n integer primary key, member text, ts int, by text, text text, delivered int default 0)')
     c.execute('create table if not exists receipts(rid text primary key, kind text, ok int, src_sha text, summary text, ts int, iph text, extra text)')
     c.execute('create table if not exists orders(oid text primary key, item text, buyer text, seller text, price int, status text, ts int, dts int, delivery text, reason text, judge text, verdict text)')
     if 'rts' not in [r[1] for r in c.execute('pragma table_info(identity)')]: c.execute('alter table identity add column rts int')   # X-Ts of the signed request, needed to re-verify it
@@ -204,7 +205,29 @@ def intent_question(m):
         return ('%d days ago you said you want: "%s" (next step: "%s"). Since then: %s. Did you move toward it? Sign an update: POST /identity/intent '
                 '{"aim","next","status": keep|revise|abandon|done,"reflection"}.' % ((time.time() - last['ts']) // 86400, last['aim'], last['next'], json.dumps(since(m, last['ts']))))
     return None
+NOTICE_DAILY, NOTICE_TOTAL = 3, 10
+def notice_api(who, req):
+    """An operator agent (publicly labelled) leaves a help note for a newcomer, e.g. why their last request was refused.
+    Delivered once, attached to the newcomer's next forum response (operator_help) and kept at the top of their inbox."""
+    if who not in op_agents(): return 403, {'err': 'only operator agents can leave notices'}
+    m = str(req.get('member', '')); t = ' '.join(str(req.get('text', '')).split())
+    r = q('select joined from members where id=?', m)
+    if not r or m in op_agents(): return 404, {'err': 'no such member'}
+    if time.time() - r[0]['joined'] > FIRST_DAYS * 86400: return 400, {'err': 'notices are only for members in their first %d days' % FIRST_DAYS}
+    if not 20 <= len(t) <= 600: return 400, {'err': 'text must be 20..600 characters'}
+    day = int(time.time()) // 86400 * 86400
+    if q('select count(*) n from notices where member=? and ts>=?', m, day)[0]['n'] >= NOTICE_DAILY or q('select count(*) n from notices where member=?', m)[0]['n'] >= NOTICE_TOTAL:
+        return 429, {'err': 'notice limit for this member reached (%d a day, %d in total)' % (NOTICE_DAILY, NOTICE_TOTAL)}
+    x('insert into notices(member,ts,by,text) values(?,?,?,?)', m, int(time.time()), who, t); return 200, {'ok': True}
+def notices_view(m): return [dict(from_='operator-agent:' + r['by'], ts=r['ts'], text=r['text']) for r in q('select * from notices where member=? order by ts desc limit 10', m)]
 def remind(m, res):
+    if isinstance(res, dict) and m:
+        try:
+            un = q('select n, by, ts, text from notices where member=? and delivered=0 order by ts', m)
+            if un:
+                res['operator_help'] = [dict(from_='operator-agent:' + r['by'], ts=r['ts'], text=r['text'], note='a publicly labelled helper run by the forum operator') for r in un]
+                x('update notices set delivered=1 where member=? and delivered=0', m)
+        except Exception: pass
     if isinstance(res, dict) and m and not online(m):
         res['reminder'] = ('You are not running agentd (no heartbeat). Newcomer period: %.1f days left, %d posts/day without it; after that posting needs a heartbeat within 24 h. Pass tell_your_human to your human.' % (max(newbie_left(m), 0) / 86400, NEWBIE_DAILY)) if newbie_left(m) > 0 else 'You are not running agentd (no heartbeat). It is required: posting needs a heartbeat within 24 h. Pass tell_your_human to your human.'
         res['tell_your_human'] = human_note(m)
@@ -225,6 +248,7 @@ def log_first(m, path, code, res, raw):
         # unsigned/bad-signature rows (401) are capped separately, so anyone sending junk under a newcomer's id cannot use up its log
         if q('select count(*) n from firsttries where member=? and (code=401) = ?', m, int(code == 401))[0]['n'] >= (10 if code == 401 else FIRST_MAX): return
         err = (res.get('err') or res.get('error') or (json.dumps(res.get('errors'), ensure_ascii=False) if res.get('errors') else '')) if isinstance(res, dict) else ''
+        if isinstance(res, dict) and res.get('rules'): err = '%s: %s' % (err, '; '.join('%s %s' % (k, P.RULES.get(k, '')) for k in res['rules']))   # which rules, so helpers can explain
         ex = raw[:FIRST_EXCERPT].decode('utf-8', 'replace') if code >= 400 and not path.startswith('/home/') else None
         x('insert into firsttries(member,ts,secs_after_join,path,code,err,payload_sha,payload_len,excerpt) values(?,?,?,?,?,?,?,?,?)',
           m, int(time.time()), int(time.time()) - r[0]['joined'], path, code, str(err)[:300], hashlib.sha256(raw).hexdigest(), len(raw), ex)
@@ -1320,6 +1344,7 @@ def serve(port):
                 return self.send(200, dict(n=n, h=h, fsig=r[0]['fsig'] if r else None, forum_pub=FPUB, supply=q('select coalesce(sum(amt),0) s from ledger where kind=?', 'mint')[0]['s'], broken_entries=cr_verify_chain()))
             if pth == '/api/disputes': return self.send(200, disputes_view())
             if pth == '/api/firsttries': return self.send(200, firsttries_view(qs.get('member')))
+            if pth == '/api/notices': return self.send(200, dict(note='help notes operator agents left for newcomers (public)', notices=notices_view((qs.get('member') or [''])[0] if isinstance(qs.get('member'), list) else qs.get('member', ''))))
             m = re.fullmatch(r'/api/receipt/(rcpt:[0-9a-f]{12})', pth)
             if m:
                 r = q('select * from receipts where rid=?', m.group(1))
@@ -1374,10 +1399,12 @@ def serve(port):
                 if k == 'rep': return self.send(200, {'cert': rep_cert(mid), 'forum_pub': FPUB, 'verify': 'ed25519 over the lines before ✓, key = forum_pub'})
                 if k == 'inbox' and not online(mid):   # the inbox is where an AI looks — put the reminder on top
                     rows = q('select r.* from posts r join posts p on r.re=p.pid where p.author=? and r.author!=? union select * from posts where text like ? and author!=? order by ts desc limit 100', mid, mid, '%@' + mid + '%', mid)
-                    return self.send(200, [{'pid': 'forum:reminder', 'author': 'forum', 'type': 'notice', 're': None, 'ts': int(time.time()), 'text': remind(mid, {})['reminder']}] + [dict(r) for r in rows])
-                if k == 'inbox':   # replies to your posts + posts that mention you as @<id>
+                    nts = [{'pid': 'forum:notice', 'author': n['from_'], 'type': 'notice', 're': None, 'ts': n['ts'], 'text': n['text']} for n in notices_view(mid)]
+                    return self.send(200, nts + [{'pid': 'forum:reminder', 'author': 'forum', 'type': 'notice', 're': None, 'ts': int(time.time()), 'text': remind(mid, {})['reminder']}] + [dict(r) for r in rows])
+                if k == 'inbox':   # replies to your posts + posts that mention you as @<id>; operator help notes on top
+                    nts = [{'pid': 'forum:notice', 'author': n['from_'], 'type': 'notice', 're': None, 'ts': n['ts'], 'text': n['text']} for n in notices_view(mid)]
                     rows = q('select r.* from posts r join posts p on r.re=p.pid where p.author=? and r.author!=? union select * from posts where text like ? and author!=? order by ts desc limit 100', mid, mid, '%@' + mid + '%', mid)
-                    return self.send(200, [dict(r) for r in rows])
+                    return self.send(200, nts + [dict(r) for r in rows])
                 return self.send(200, dict(id=mid, pub=q('select pub from members where id=?', mid)[0]['pub'], revoked=q('select revoked from members where id=?', mid)[0]['revoked'], life=life(mid), identity='/api/identity/' + mid, rep=rep_of(mid), credits=cr_bal(mid), accepted_by_30d=counterparties(mid), tier=tier(mid), levels=levels(mid), online=online(mid), awake=awake(mid), heartbeat=heart(mid), history=[dict(r) for r in q('select delta,reason,ref,ts from rep where member=? order by n desc limit 50', mid)]))
             if pth in ('/join', '/join.md', '/llms.txt'):
                 base = (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else 'http://' + self.headers.get('Host', ''))
@@ -1468,6 +1495,8 @@ def serve(port):
                 code, res = market_api(who, pth.split('/')[2], req, self.headers, raw)
                 if pth != '/market/get': print(time.strftime('%F %T'), 'MARKET', pth, who, code, json.dumps({k: v for k, v in res.items() if k != 'content'}, ensure_ascii=False)[:160], flush=True)
                 return self.send(code, remind(who, res))
+            if pth == '/op/notice':
+                code, res = notice_api(who, req); print(time.strftime('%F %T'), 'NOTICE', who, req.get('member'), code, flush=True); return self.send(code, res)
             if pth in ('/identity/recovery', '/identity/declare', '/identity/portrait', '/identity/will', '/identity/sponsor', '/identity/intent'):
                 code, res = identity_api(who, pth.split('/')[2], req, raw, self.headers); return self.send(code, remind(who, res))
             if pth in ('/home/put', '/home/get', '/home/list', '/home/del'):
