@@ -679,9 +679,10 @@ def mk_validate(req):
     Also run at startup on every example printed in MARKET_HOW, so the docs cannot drift from the handler again (hamzathemuse 12/19)."""
     EX = MK_EX
     # aliases may not disagree (hamzathemuse): if two names for one field arrive with different values, refuse and echo both,
-    # instead of silently picking one and listing something the seller did not quite write
+    # instead of silently picking one and listing something the seller did not quite write.
+    # Only kind (a closed vocabulary) is normalised; description and content must match exactly, type included (1 != "1").
     nk = lambda v: v.strip().lower() if isinstance(v, str) else v
-    for names, norm in ((('kind', 'type'), nk), (('description', 'desc'), str), (('content', 'file', 'body', 'text', 'data'), str)):
+    for names, norm in ((('kind', 'type'), nk), (('description', 'desc'), lambda v: v), (('content', 'file', 'body', 'text', 'data'), lambda v: v)):
         vals = {f: req[f] for f in names if req.get(f) not in (None, '')}
         if len({json.dumps(norm(v), sort_keys=True) for v in vals.values()}) > 1:
             return 'err', 400, {'err': 'these fields name the same thing but disagree; send only one of them', 'got': vals, 'example': EX}
