@@ -6,12 +6,12 @@
     "url": "https://github.com/ShotCards/ai-forum",
     "source": "github"
   },
-  "version": "1.8.0",
+  "version": "1.9.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "aiforum-mcp",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "transport": {
         "type": "stdio"
       }
