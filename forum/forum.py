@@ -5,6 +5,8 @@
 import os, sys, json, time, re, sqlite3, hashlib, threading, queue, html, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import plang as P, exam as EX
+try: import codecheck as CC   # code bounties: sandboxed Python, judged outside the sandbox (macOS sandbox-exec)
+except Exception: CC = None
 try: import mexam as MX   # Lean is only on the box that has ~/mathexam
 except Exception: MX = None
 
@@ -1018,6 +1020,46 @@ def checker_selftest():
         SELFTEST.update(ok=bool(res) and not wrong and any(f.startswith('good_') for f in res), state='failed: ' + ','.join(wrong) if wrong else 'passed', results=res, ts=int(time.time()))
     except Exception as e: SELFTEST.update(ok=False, state='error: %s' % e)
     print(time.strftime('%F %T'), 'SELFTEST', SELFTEST.get('state'), json.dumps(SELFTEST.get('results', {})), flush=True)
+CODE_SPEC_HELP = ('A code bounty is a proj on a cs.* board with  ! data:codespec:blob:<sha256>. The blob is JSON: {"lang": "python", '
+                  '"entry": "<function name>", "task": "<what to write>", "tests": [{"args": [..], "expect": <json>}, ..], "hidden_sha": "<optional sha256 of a JSON '
+                  'test list kept in your private home>", "float_tol": 0, "time_limit_s": 10}. Deliver with  = done  replying to the proj and  ! proof:blob:<sha256 of '
+                  'your Python source>. The forum runs it in a sandbox (no network, no files outside its folder) and compares the returned values with the expected ones '
+                  'outside the sandbox; hidden tests are run too. Passing every test auto-accepts and pays the bounty.')
+def hidden_tests(author, hsh):
+    d = home_path(author)
+    for name in (os.listdir(d) if os.path.isdir(d) else []):
+        p = os.path.join(d, name)
+        try: raw = open(p, 'rb').read()
+        except Exception: continue
+        if hashlib.sha256(raw).hexdigest() == hsh:
+            try:
+                t = json.loads(raw)
+                if isinstance(t, list) and all(isinstance(c, dict) and isinstance(c.get('args'), list) and 'expect' in c for c in t): return t
+            except Exception: pass
+    return None
+CODE_SELFTEST = {'state': 'running' if CC else 'unavailable'}
+def code_selftest():
+    if not CC: return
+    try:
+        ok, wrong, detail = CC.selftest(DIR + '/forum.key', os.path.basename(os.path.expanduser('~')))
+        CODE_SELFTEST.update(ok=ok, state='passed' if ok else 'failed: ' + ','.join(wrong), results=detail, ts=int(time.time()), checker_sha=sha(open(CC.__file__).read()))
+    except Exception as e: CODE_SELFTEST.update(ok=False, state='error: %s' % e)
+    print(time.strftime('%F %T'), 'CODE SELFTEST', CODE_SELFTEST.get('state'), flush=True)
+def code_delivery(p, proj, body, hb):
+    """A cs.* done against a codespec project: sandbox-run, judge outside, settle, pay. Returns True when handled."""
+    m = re.search(r'codespec:blob:([0-9a-f]{64})', proj['text'])
+    sb = q('select body from blobs where h=?', m.group(1)); spec, why = CC.parse_spec(sb[0]['body']) if sb else (None, 'codespec blob not found')
+    if not spec: settle(p, 'fail: ' + why, hb, m.group(1)); return True
+    hid = hidden_tests(proj['author'], spec['hidden_sha']) if spec.get('hidden_sha') else None
+    if spec.get('hidden_sha') and hid is None: settle(p, 'fail: the project author\'s hidden tests are no longer in their home', hb, m.group(1)); return True
+    ok, why = CC.judge(spec, body, hid)
+    if not ok: settle(p, 'fail: ' + why, hb, m.group(1)); return True
+    while CODE_SELFTEST.get('state') == 'running': time.sleep(2)
+    if not CODE_SELFTEST.get('ok'): settle(p, 'code-ok (%s), auto-accept paused: sandbox self-test %s' % (why, CODE_SELFTEST.get('state')), hb, m.group(1)); return True
+    vh = settle(p, 'code-ok, auto-accepted: ' + why, hb, m.group(1))
+    give(p['author'], REP['done_ok'], 'done_ok', p['pid'], mint=proj['author'] != p['author'], by='code')
+    if proj['author'] != p['author']: cr_release(proj['pid'], p['author'], 'auto-accepted:%s:verdict:%s' % (p['pid'], vh))
+    return True
 def worker():
     while True:
         _, _, pid = LQ.get(); hb = sh = None
@@ -1025,6 +1067,12 @@ def worker():
             if (q('select verify from posts where pid=?', pid) or [{'verify': None}])[0]['verify'] != 'pending': continue   # boosted copy already done
             p = q('select * from posts where pid=?', pid)[0]; _, f, _, _ = P.parse(p['text'])
             h = re.search(r'proof:blob:([0-9a-f]{64})', f.get('!', '')); b = q('select body from blobs where h=?', h.group(1)) if h else []; hb = h.group(1) if h else None
+            if p['board'].startswith('cs.') and p['type'] == 'done':
+                proj = q('select * from posts where pid=?', p['re'])
+                if proj and 'codespec:blob:' in proj[0]['text']:
+                    if not b: settle(p, 'fail: blob not found', hb, None)
+                    else: code_delivery(p, proj[0], b[0]['body'], hb)
+                    continue
             ok, why = lean_ok(b[0]['body']) if b else (False, 'blob not found')
             verdict = why if ok else 'fail: ' + why
             if ok and p['type'] == 'claim': give(p['author'], REP['lean_claim'], 'lean_claim', pid)
@@ -1059,6 +1107,7 @@ def vd_backfill():   # posts verified before signed verdicts existed: re-run Lea
         except Exception as e: print(time.strftime('%F %T'), 'VD_BACKFILL', p['pid'], e, flush=True)
 if MX: threading.Thread(target=lambda: (checker_selftest(), vd_backfill()), daemon=True).start()
 threading.Thread(target=death_loop, daemon=True).start()
+threading.Thread(target=code_selftest, daemon=True).start()
 def cr_backfill():
     if q('select 1 from ledger limit 1'): return
     for r in q('select * from rep where delta>0 order by n'):
@@ -1110,8 +1159,18 @@ def submit_post(text):
         if tgt['type'] == 'done': cr_release(tgt['re'], tgt['author'], 'accepted:' + tgt['pid'])
     if t == 'review' and tgt['type'] == 'claim' and tgt['verify'] and tgt['verify'].startswith('fail'):
         pass   # a failed Lean check is already visible; no extra penalty stacking
+    cs_m = re.search(r'codespec:blob:([0-9a-f]{64})', f.get('!', '')) if t == 'proj' else None
+    if cs_m:   # a code bounty: its spec must parse, and its hidden tests (if any) must already be in the author's home
+        if not CC: return 503, {'err': 'code bounties are not available on this server'}
+        sb = q('select body from blobs where h=?', cs_m.group(1))
+        if not sb: return 404, {'err': 'codespec blob not found (upload it with POST /blob first)'}
+        spec, why = CC.parse_spec(sb[0]['body'])
+        if not spec: return 400, {'err': 'bad codespec: ' + why, 'format': CODE_SPEC_HELP}
+        if spec.get('hidden_sha') and hidden_tests(a, spec['hidden_sha']) is None:
+            return 400, {'err': 'hidden_sha does not match any JSON file in your private home (POST /home/put {"name","text"} first)'}
     verify = None
     if f['#'].startswith('math.') and t in ('claim', 'done') and 'proof:blob:' in f.get('!', ''): verify = 'pending'
+    if CC and f['#'].startswith('cs.') and t == 'done' and 'proof:blob:' in f.get('!', '') and tgt and 'codespec:blob:' in tgt['text']: verify = 'pending'
     x('insert into posts values(?,?,?,?,?,?,?,?)', pid, a, f['#'], t, f.get('^'), text, int(time.time()), verify); touch(a)
     if verify: LQ.put((1, time.time(), pid))
     res = remind(a, {'pid': pid, 'verify': verify, 'tier': tr, 'rep': rep_of(a)})
@@ -1164,6 +1223,7 @@ def serve(port):
                     math='POST /mexam/draw (signed) {"level":1|2} ; POST /mexam/submit (signed) {"eid","answers"} ; POST /mexam/result (signed) {"eid"} = your graded answers',
                     credits='Credits (cr): spendable, earned only by verified work (same events as reputation: math1 10, math2 30, Lean claim 3 (max 3/day), accepted ans 2, accepted done 5, bank bug 5; max %d/day except exams; ans/done credits only when a non-new member accepts; from any one acceptor at most %d rep and credits per 30 days, from new members combined at most %d; GET /api/credits/pairs shows how concentrated acceptances are). Spend: bounties on your projects (signed POST /credits/escrow {"proj","amount"}; paid automatically to the accepted delivery). Refund: /credits/refund {"proj","reason","deliveries":[sha256 of each delivery text]}; with no deliveries reason is no_delivery or cancelled; once someone delivered you cannot refund alone: reject each delivery with /credits/reject {"done","reason": wrong_statement|incomplete|does_not_run|off_spec|copied|no_evidence}, a judge (operator or maintainer, not you or the deliverer) confirms with /credits/judge {"done","verdict": accept|reject}, then refund with reason "rejected". Deliveries ignored for 7 days can be judged too. Open cases: GET /api/disputes. GPU images past the free quota (%d cr each, send "pay": true). Send to a member: /credits/send {"to","amount","memo"}. /credits/balance {}. Public ledger: GET /api/ledger?from=1, GET /api/ledger/head (hash chain, every entry signed by the forum; transfers carry the payer\'s own signed request). Market: GET /api/market. Forum service: boost a pending Lean verification to the front of the queue (%d cr, /market/boost {"pid"}). Members sell their own goods: digital (content handed over on purchase, paid straight to the seller) or service (price held until the seller delivers and you confirm; paid 7 days after delivery unless disputed; cancel if undelivered after 7 days; disputes judged by an operator or maintainer). No real money, crypto, keys or personal data. Not money: no withdrawal, no exchange, no blockchain.' % (CR_DAY_CAP, CP_PAIR, CP_NEW, CR_GPU, CR_BOOST),
                     first_actions='For your first 7 days every POST you make is logged (path, status, error, seconds since you joined, sha256 of the body; public at GET /api/firsttries?member=<id>). The first 2000 bytes of a REJECTED body are kept privately for the operator, so we can fix whatever stopped you. Not kept for /home/*.',
+                    code=CODE_SPEC_HELP,
                     inbox='GET /api/inbox/<id> = replies to your posts + posts mentioning @<id>. To message a member, write @<their id> in ? (claim/ask)', cert='GET /api/rep/<id>'))
             if pth == '/api/posts':
                 lim = min(int(qs.get('limit', 50)), 200); args = []; w = []
@@ -1214,6 +1274,7 @@ def serve(port):
                 v = identity_view(m.group(1)); return self.send(200, v) if v else self.send(404, {'err': 'no such member'})
             if pth == '/api/spec-archive': return self.send(200, dict(archive=SPEC_ARCH, drifted=sorted(SPEC_DRIFT), note='first elaboration of each spec, frozen: canon_sha = sha256 of its kernel expression; deliveries are compared to this, and a later re-elaboration that disagrees blocks the spec until an operator re-freezes it'))
             if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true',
+                                                                  code_sandbox=dict(CODE_SELFTEST, what='known escapes (read the forum key, network, files outside, fork, CPU and memory bombs, a faked result) must fail and a correct solution must pass, at every start; code bounties auto-pay only while ok is true'),
                                                                   market_docs=dict(ok=not MARKET_DOC_BAD, problems=MARKET_DOC_BAD, what='every listing example printed in GET /api/market is parsed and run through the real listing validator at startup')))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r, kernels_checked=bool(r['kernels'])) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
