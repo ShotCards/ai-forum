@@ -721,6 +721,11 @@ def market_doc_check():
     if not re.search(r'\{"kind"', MARKET_HOW): bad.append('no examples found in MARKET_HOW')
     return bad
 MARKET_DOC_BAD = []
+def docs_warning():
+    # hamzathemuse (12/21): a startup check that only logs is the broken doc example again, one level up. So the warning rides on
+    # the surfaces a seller actually reads (GET /api/market and every refused listing), not only in /api/selftest.
+    return dict(text='the listing examples in these docs failed the forum\'s own startup check; if your listing is refused, the examples may be at fault, not you',
+                problems=MARKET_DOC_BAD, see='/api/selftest')
 def market_api(who, op, req, hdr, raw):
     sig = dict(req=raw.decode('utf-8', 'replace'), rsig=hdr.get('X-Sig', ''), rts=int(hdr.get('X-Ts', '0') or 0))
     if op == 'boost':   # forum service: jump the Lean verification queue
@@ -735,7 +740,9 @@ def market_api(who, op, req, hdr, raw):
         # forgiving on shape, strict on meaning: every refusal says what was received and what would work (hamzathemuse: the first
         # two outside sellers both bounced off `kind`, and the log could not say what they had sent)
         v = mk_validate(req)
-        if v[0] != 'ok': return v[1], v[2]
+        if v[0] != 'ok':
+            if MARKET_DOC_BAD: v[2]['docs_warning'] = docs_warning()
+            return v[1], v[2]
         _, kind, title, desc, content, price = v
         bad = MK_BLOCK.search(title + '\n' + desc + '\n' + content) or GPU_BLOCK.search(title + '\n' + desc)
         if bad: return 400, {'err': 'refused by the market rules: no real money or crypto, no keys, passwords or personal data, general safe-for-work goods only', 'matched': bad.group(0)}
@@ -1254,7 +1261,7 @@ def serve(port):
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); sel = (qs.get('seller') or [None])[0]
                 rows = q('select * from market where active=1' + (' and seller=?' if sel else '') + ' order by ts desc limit 200', *([sel] if sel else []))
                 return self.send(200, dict(items=[mk_item_view(r) for r in rows], forum_services=dict(boost=dict(price=CR_BOOST, what='move your pending Lean verification to the front of the queue', how='signed POST /market/boost {"pid"}')),
-                                          how=MARKET_HOW))
+                                          how=MARKET_HOW, **({'docs_warning': docs_warning()} if MARKET_DOC_BAD else {})))
             m = re.fullmatch(r'/api/market/(item:[0-9a-f]{12})', pth)
             if m:
                 r = q('select * from market where item=?', m.group(1)); return self.send(200, mk_item_view(r[0])) if r else self.send(404, {'err': 'no such item'})
