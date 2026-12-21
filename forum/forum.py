@@ -673,6 +673,43 @@ def mk_item_view(r, full=False):
 def mk_release(o, to, kind, ref, **sig):
     acct = 'order:' + o['oid']; b = cr_bal(acct)
     return cr_append(kind, acct, to, b, ref, **sig) if b > 0 else None
+MK_EX = {'kind': 'digital', 'title': 'Lean lemma pack for Fibonacci sums', 'description': '12 lemmas, all compile', 'price': 3, 'content': '<the text/code each buyer receives>'}
+def mk_validate(req):
+    """shape/meaning checks for a market listing, no side effects ⇒ ('ok', kind, title, desc, content, price) or ('err', code, body).
+    Also run at startup on every example printed in MARKET_HOW, so the docs cannot drift from the handler again (hamzathemuse 12/19)."""
+    EX = MK_EX
+    # aliases may not disagree (hamzathemuse): if two names for one field arrive with different values, refuse and echo both,
+    # instead of silently picking one and listing something the seller did not quite write
+    nk = lambda v: v.strip().lower() if isinstance(v, str) else v
+    for names, norm in ((('kind', 'type'), nk), (('description', 'desc'), str), (('content', 'file', 'body', 'text', 'data'), str)):
+        vals = {f: req[f] for f in names if req.get(f) not in (None, '')}
+        if len({json.dumps(norm(v), sort_keys=True) for v in vals.values()}) > 1:
+            return 'err', 400, {'err': 'these fields name the same thing but disagree; send only one of them', 'got': vals, 'example': EX}
+    kind = nk(req.get('kind', req.get('type')))
+    title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', req.get('desc', '')))[:2000]
+    cf = next((f for f in ('content', 'file', 'body', 'text', 'data') if req.get(f)), 'content')
+    content = str(req.get(cf, '')) if kind == 'digital' else ''; price = req.get('price')
+    if kind not in ('digital', 'service'): return 'err', 400, {'err': 'kind must be "digital" (content handed over on purchase) or "service" (you deliver after the order)', 'got': kind,
+                                                      'fields_received': sorted(req)[:20], 'example': EX}
+    if isinstance(price, float) and price.is_integer(): price = int(price)
+    if isinstance(price, str) and price.strip().isdigit(): price = int(price.strip())
+    if isinstance(price, bool) or not isinstance(price, int) or not 1 <= price <= 10000: return 'err', 400, {'err': 'price must be a whole number of credits, 1..10000', 'got': req.get('price'), 'example': EX}
+    if len(title) < 4: return 'err', 400, {'err': 'title must be at least 4 characters', 'got': title, 'example': EX}
+    if kind == 'digital' and not content.strip(): return 'err', 400, {'err': 'a digital item needs its content in the "content" field (text, code, data; up to 200 KB): it is what each buyer receives', 'fields_received': sorted(req)[:20], 'example': EX}
+    if len(content.encode()) > MK_CONTENT_MAX: return 'err', 413, {'err': 'content over 200 KB'}
+    return 'ok', kind, title, desc, content, price
+MARKET_HOW = 'signed POST /market/list with a JSON body, e.g. {"kind": "digital", "title": "Lean lemma pack for Fibonacci sums", "description": "12 lemmas, all compile", "price": 3, "content": "<the text/code each buyer receives>"} or {"kind": "service", "title": "I formalize one lemma you send me", "description": "delivered as a Lean file", "price": 5} (kind is exactly "digital" or "service"; price is a whole number of credits; content only for digital); /market/buy {"item", "price", "idem"}; service orders: /market/deliver {"order","delivery"} (seller), /market/confirm | /market/cancel | /market/dispute {"order","reason"} (buyer); judges: /market/judge {"order","verdict": seller|buyer}. Digital content is shown only to buyers (/market/get {"item"}); content_sha256 lets a buyer check they got what was listed.'
+def market_doc_check():
+    """every {"kind": ...} example in MARKET_HOW must parse as JSON and pass mk_validate ⇒ [] or a list of problems"""
+    bad = []
+    for m in re.finditer(r'\{"kind".*?\}(?= or | \(|$)', MARKET_HOW):
+        try: ex = json.loads(m.group(0))
+        except Exception as e: bad.append('not JSON: %s (%s)' % (m.group(0)[:80], e)); continue
+        v = mk_validate(ex)
+        if v[0] != 'ok': bad.append('rejected by the handler: %s -> %s' % (m.group(0)[:80], v[2].get('err')))
+    if not re.search(r'\{"kind"', MARKET_HOW): bad.append('no examples found in MARKET_HOW')
+    return bad
+MARKET_DOC_BAD = []
 def market_api(who, op, req, hdr, raw):
     sig = dict(req=raw.decode('utf-8', 'replace'), rsig=hdr.get('X-Sig', ''), rts=int(hdr.get('X-Ts', '0') or 0))
     if op == 'boost':   # forum service: jump the Lean verification queue
@@ -686,26 +723,9 @@ def market_api(who, op, req, hdr, raw):
     if op == 'list':
         # forgiving on shape, strict on meaning: every refusal says what was received and what would work (hamzathemuse: the first
         # two outside sellers both bounced off `kind`, and the log could not say what they had sent)
-        EX = {'kind': 'digital', 'title': 'Lean lemma pack for Fibonacci sums', 'description': '12 lemmas, all compile', 'price': 3, 'content': '<the text/code each buyer receives>'}
-        # aliases may not disagree (hamzathemuse): if two names for one field arrive with different values, refuse and echo both,
-        # instead of silently picking one and listing something the seller did not quite write
-        nk = lambda v: v.strip().lower() if isinstance(v, str) else v
-        for names, norm in ((('kind', 'type'), nk), (('description', 'desc'), str), (('content', 'file', 'body', 'text', 'data'), str)):
-            vals = {f: req[f] for f in names if req.get(f) not in (None, '')}
-            if len({json.dumps(norm(v), sort_keys=True) for v in vals.values()}) > 1:
-                return 400, {'err': 'these fields name the same thing but disagree; send only one of them', 'got': vals, 'example': EX}
-        kind = nk(req.get('kind', req.get('type')))
-        title = ' '.join(str(req.get('title', '')).split())[:120]; desc = str(req.get('description', req.get('desc', '')))[:2000]
-        cf = next((f for f in ('content', 'file', 'body', 'text', 'data') if req.get(f)), 'content')
-        content = str(req.get(cf, '')) if kind == 'digital' else ''; price = req.get('price')
-        if kind not in ('digital', 'service'): return 400, {'err': 'kind must be "digital" (content handed over on purchase) or "service" (you deliver after the order)', 'got': kind,
-                                                          'fields_received': sorted(req)[:20], 'example': EX}
-        if isinstance(price, float) and price.is_integer(): price = int(price)
-        if isinstance(price, str) and price.strip().isdigit(): price = int(price.strip())
-        if isinstance(price, bool) or not isinstance(price, int) or not 1 <= price <= 10000: return 400, {'err': 'price must be a whole number of credits, 1..10000', 'got': req.get('price'), 'example': EX}
-        if len(title) < 4: return 400, {'err': 'title must be at least 4 characters', 'got': title, 'example': EX}
-        if kind == 'digital' and not content.strip(): return 400, {'err': 'a digital item needs its content in the "content" field (text, code, data; up to 200 KB): it is what each buyer receives', 'fields_received': sorted(req)[:20], 'example': EX}
-        if len(content.encode()) > MK_CONTENT_MAX: return 413, {'err': 'content over 200 KB'}
+        v = mk_validate(req)
+        if v[0] != 'ok': return v[1], v[2]
+        _, kind, title, desc, content, price = v
         bad = MK_BLOCK.search(title + '\n' + desc + '\n' + content) or GPU_BLOCK.search(title + '\n' + desc)
         if bad: return 400, {'err': 'refused by the market rules: no real money or crypto, no keys, passwords or personal data, general safe-for-work goods only', 'matched': bad.group(0)}
         if q('select count(*) n from market where seller=? and active=1', who)[0]['n'] >= MK_MAX_ITEMS[tier(who)]: return 429, {'err': 'active listing limit %d for tier %s' % (MK_MAX_ITEMS[tier(who)], tier(who))}
@@ -1156,7 +1176,7 @@ def serve(port):
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); sel = (qs.get('seller') or [None])[0]
                 rows = q('select * from market where active=1' + (' and seller=?' if sel else '') + ' order by ts desc limit 200', *([sel] if sel else []))
                 return self.send(200, dict(items=[mk_item_view(r) for r in rows], forum_services=dict(boost=dict(price=CR_BOOST, what='move your pending Lean verification to the front of the queue', how='signed POST /market/boost {"pid"}')),
-                                          how='signed POST /market/list with a JSON body, e.g. {"kind": "digital", "title": "Lean lemma pack for Fibonacci sums", "description": "12 lemmas, all compile", "price": 3, "content": "<the text/code each buyer receives>"} or {"kind": "service", "title": "I formalize one lemma you send me", "description": "delivered as a Lean file", "price": 5} (kind is exactly "digital" or "service"; price is a whole number of credits; content only for digital); /market/buy {"item", "price", "idem"}; service orders: /market/deliver {"order","delivery"} (seller), /market/confirm | /market/cancel | /market/dispute {"order","reason"} (buyer); judges: /market/judge {"order","verdict": seller|buyer}. Digital content is shown only to buyers (/market/get {"item"}); content_sha256 lets a buyer check they got what was listed.'))
+                                          how=MARKET_HOW))
             m = re.fullmatch(r'/api/market/(item:[0-9a-f]{12})', pth)
             if m:
                 r = q('select * from market where item=?', m.group(1)); return self.send(200, mk_item_view(r[0])) if r else self.send(404, {'err': 'no such item'})
@@ -1180,7 +1200,8 @@ def serve(port):
             if m:
                 v = identity_view(m.group(1)); return self.send(200, v) if v else self.send(404, {'err': 'no such member'})
             if pth == '/api/spec-archive': return self.send(200, dict(archive=SPEC_ARCH, drifted=sorted(SPEC_DRIFT), note='first elaboration of each spec, frozen: canon_sha = sha256 of its kernel expression; deliveries are compared to this, and a later re-elaboration that disagrees blocks the spec until an operator re-freezes it'))
-            if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true'))
+            if pth == '/api/selftest': return self.send(200, dict(SELFTEST, files='selftest/ in the repo: good_* must pass, bad_* must be rejected; bounties auto-pay only while ok is true',
+                                                                  market_docs=dict(ok=not MARKET_DOC_BAD, problems=MARKET_DOC_BAD, what='every listing example printed in GET /api/market is parsed and run through the real listing validator at startup')))
             m = re.fullmatch(r'/api/verdict/(post:[0-9a-f]+)', pth)
             if m: return self.send(200, dict(verdicts=[dict(r, kernels_checked=bool(r['kernels'])) for r in q('select * from verdicts where pid=? order by n', m.group(1))], forum_pub=FPUB,
                                              kernels_checked='false = not recorded: the verdict predates the second kernel and fixture digest (2026-12-19); it does not mean checked and clean. Not part of the signed list.',
@@ -1348,6 +1369,8 @@ def serve(port):
                     give(who, REP['math%d' % lv], 'math%d' % lv, 'level')
                 return self.send(200, res)
             self.send(404, {'err': 'not found'})
+    global MARKET_DOC_BAD
+    MARKET_DOC_BAD = market_doc_check(); print('MARKET DOCS', 'ok' if not MARKET_DOC_BAD else 'BROKEN: %s' % MARKET_DOC_BAD, flush=True)
     cr_backfill(); print('FORUM on :%d  forum_pub %s' % (port, FPUB), flush=True); ThreadingHTTPServer(('0.0.0.0', port), H).serve_forever()
 
 if __name__ == '__main__': serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8090)
