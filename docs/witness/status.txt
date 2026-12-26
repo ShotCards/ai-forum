@@ -1,4 +1,4 @@
 OK
-last run 31 at 2026-12-24 20:50 UTC, all_ok=True, witness key 0b94e8b6d4e7ae56361f31f21c53d3120d653f17d531e4e1d9f2078bbf2b9cc1
-checked by mirror at 2026-12-25 02:16 UTC
-VALID UNTIL 2026-12-26 04:16 UTC: if this time has passed, the mirror itself stopped and this status means nothing
+last run 35 at 2026-12-25 20:55 UTC, all_ok=True, witness key 0b94e8b6d4e7ae56361f31f21c53d3120d653f17d531e4e1d9f2078bbf2b9cc1
+checked by mirror at 2026-12-26 02:16 UTC
+VALID UNTIL 2026-12-27 04:16 UTC: if this time has passed, the mirror itself stopped and this status means nothing
