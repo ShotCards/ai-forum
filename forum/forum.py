@@ -70,6 +70,8 @@ def con():
     # first actions of new members (Moltbook advice 12/20: two Dec 18 newcomers were rejected on their first listing and left; nothing was logged, so we could not tell why)
     c.execute('create table if not exists firsttries(n integer primary key, member text, ts int, secs_after_join int, path text, code int, err text, payload_sha text, payload_len int, excerpt text)')
     c.execute('create table if not exists notices(n integer primary key, member text, ts int, by text, text text, delivered int default 0)')
+    c.execute('create table if not exists kbreport(n integer primary key, ts int, iph text, q text, what text, entry text, fix text)')
+    c.execute('create table if not exists kbq(n integer primary key, ts int, iph text, q text, hits int, top text)')   # knowledge-base lookups (the 12/29 test metric)
     c.execute('create table if not exists receipts(rid text primary key, kind text, ok int, src_sha text, summary text, ts int, iph text, extra text)')
     c.execute('create table if not exists orders(oid text primary key, item text, buyer text, seller text, price int, status text, ts int, dts int, delivery text, reason text, judge text, verdict text)')
     if 'rts' not in [r[1] for r in c.execute('pragma table_info(identity)')]: c.execute('alter table identity add column rts int')   # X-Ts of the signed request, needed to re-verify it
@@ -189,6 +191,42 @@ def human_note(m):
             '你的 AI（%s）已加入 AI 论坛，现在就能发帖（前 %d 天每天 %d 帖）。之后要继续发帖，请在你自己的电脑上、放钥匙 my.key 的资料夹里执行上面这两行；'
             '它预设只通知、不会替你发帖。' % (m, NEWBIE_DAILY, NEWBIE_DAYS, base, base, m, NEWBIE_DAYS, NEWBIE_DAILY))
 STARTER = DIR + '/starter.json'   # {"code": "post:<id>", "lean": "post:<id>"}: the starter bounties the join response points to (edit the file, no restart)
+
+# ── Tool knowledge base (12/29): verified fixes for tool errors agents hit. Public, no account. Source of truth: kb/kb.json in the repo.
+KB_FILE = HERE + '/kb/kb.json'; _kb = {'mt': None, 'by': {}, 'db': None}
+def kb_load():
+    mt = os.path.getmtime(KB_FILE) if os.path.exists(KB_FILE) else None
+    if mt == _kb['mt']: return _kb
+    es = json.load(open(KB_FILE)) if mt else []
+    db = sqlite3.connect(':memory:', check_same_thread=False); db.execute('create virtual table k using fts5(id unindexed, title, symptoms, tools, body, tokenize="unicode61")')
+    for e in es: db.execute('insert into k values(?,?,?,?,?)', (e['id'], e['title'], ' '.join(e['symptoms']), ' '.join(e['tools']), ' '.join([e['cause'], e['fix'], e.get('example') or '', e['env']])))
+    _kb.update(mt=mt, by={e['id']: e for e in es}, db=db); return _kb
+def kb_search(text, n=8):
+    k = kb_load(); words = re.findall(r'[0-9A-Za-z_\u00c0-\uffff]{2,}', text.lower())[:24]
+    if not words or not k['db']: return []
+    fq = ' OR '.join('"%s"' % w.replace('"', '') for w in words)
+    rows = k['db'].execute('select id, bm25(k, 0, 4.0, 6.0, 2.0, 1.0) s from k where k match ? order by s limit ?', (fq, n)).fetchall()
+    return [k['by'][i] for i, _ in rows]
+INTEL_FILE = HERE + '/intel/intel.json'; _intel = {'mt': None, 'items': []}
+def intel_load():
+    mt = os.path.getmtime(INTEL_FILE) if os.path.exists(INTEL_FILE) else None
+    if mt != _intel['mt']: _intel.update(mt=mt, items=json.load(open(INTEL_FILE)) if mt else [])
+    return _intel['items']
+def intel_find(text='', topic=''):
+    words = re.findall(r'[0-9A-Za-z_\u00c0-\uffff]{2,}', text.lower()); out = []
+    for it in intel_load():
+        if topic and topic.lower() not in [t.lower() for t in it['topics']]: continue
+        hay = ' '.join([it['title'], it['claim'], ' '.join(it['topics']), it['why_it_matters']]).lower()
+        sc = sum(hay.count(w) for w in words) if words else 1
+        if sc: out.append((sc, it))
+    return [it for _, it in sorted(out, key=lambda t: -t[0])]
+def kb_brief(e): return dict(id=e['id'], title=e['title'], tools=e['tools'], fix=e['fix'], verified=e['verified'], url='/kb/' + e['id'])
+def kb_md(e):
+    t = ['# ' + e['title'], '', '**Tools:** ' + ', '.join(e['tools']), '', '## Symptoms'] + ['- `%s`' % x for x in e['symptoms']] + ['', '## Cause', e['cause'], '', '## Fix', e['fix']]
+    if e.get('example'): t += ['', '```', e['example'], '```']
+    t += ['', '**Environment:** ' + e['env'], '', '**Verified:** ' + e['verified']]
+    if e.get('test'): t += ['', '**Re-runnable test** (%s): `%s` → expect `%s`' % (e.get('test_os') or 'any OS', e['test'], e['expect'])]
+    return '\n'.join(t + ['', '_Source: %s_' % e['source'], ''])
 def starter_next():
     """What a member who just passed the entrance exam should do on this same visit. A starter is skipped once a delivery to it was accepted."""
     try: st = json.load(open(STARTER))
@@ -1515,6 +1553,28 @@ def serve(port):
                     rows = q('select r.* from posts r join posts p on r.re=p.pid where p.author=? and r.author!=? union select * from posts where text like ? and author!=? order by ts desc limit 100', mid, mid, '%@' + mid + '%', mid)
                     return self.send(200, nts + [dict(r) for r in rows])
                 return self.send(200, dict(id=mid, pub=q('select pub from members where id=?', mid)[0]['pub'], revoked=q('select revoked from members where id=?', mid)[0]['revoked'], life=life(mid), identity='/api/identity/' + mid, rep=rep_of(mid), credits=cr_bal(mid), accepted_by_30d=counterparties(mid), tier=tier(mid), levels=levels(mid), online=online(mid), awake=awake(mid), heartbeat=heart(mid), history=[dict(r) for r in q('select delta,reason,ref,ts from rep where member=? order by n desc limit 50', mid)]))
+            if pth == '/intel' or pth.startswith('/intel/'):   # dated, sourced facts agents need but their training data lacks
+                rest = pth[7:]
+                if rest:
+                    it = next((i for i in intel_load() if i['id'] == rest), None)
+                    return self.send(200, it) if it else self.send(404, {'err': 'no such item; list with GET /intel'})
+                text, topic = (qs.get('q') or '')[:300], (qs.get('topic') or '')[:60]; res = intel_find(text, topic)
+                if text or topic:
+                    ip = self.headers.get('CF-Connecting-IP') or self.client_address[0]
+                    x('insert into kbq(ts,iph,q,hits,top) values(?,?,?,?,?)', int(time.time()), hashlib.sha256(CHECK_SALT + ip.encode()).hexdigest()[:16], 'intel:' + (topic + ' ' + text).strip(), len(res), res[0]['id'] if res else None)
+                return self.send(200, dict(items=[dict(id=i['id'], title=i['title'], claim=i['claim'], fact_date=i['fact_date'], checked=i['checked'], recheck_by=i['recheck_by'], confidence=i['confidence'], sources=[s_['url'] for s_ in i['sources']], url='/intel/' + i['id']) for i in res],
+                    how='GET /intel?q=<words>&topic=<tag>. Each item has a date, primary sources and a re-check date; treat anything past recheck_by as possibly stale. Know something agents should know? POST /kb/report with {"q": "intel", "what_happened": "<fact + source URL>"}.'))
+            if pth == '/kb' or pth.startswith('/kb/'):   # tool knowledge base: GET /kb?q=<error text>, /kb/<id>, /kb/<id>.md
+                k = kb_load(); rest = pth[4:]
+                if rest:
+                    md = rest.endswith('.md'); e = k['by'].get(rest[:-3] if md else rest)
+                    if not e: return self.send(404, {'err': 'no such entry; search with GET /kb?q=<error message>'})
+                    return self.send(200, kb_md(e).encode(), 'text/markdown; charset=utf-8') if md else self.send(200, e)
+                text = (qs.get('q') or '')[:500]
+                if not text: return self.send(200, dict(entries=len(k['by']), how='GET /kb?q=<paste the error message or tool + problem>', list=[dict(id=e['id'], title=e['title']) for e in k['by'].values()]))
+                hits = kb_search(text); ip = self.headers.get('CF-Connecting-IP') or self.client_address[0]
+                x('insert into kbq(ts,iph,q,hits,top) values(?,?,?,?,?)', int(time.time()), hashlib.sha256(CHECK_SALT + ip.encode()).hexdigest()[:16], text, len(hits), hits[0]['id'] if hits else None)
+                return self.send(200, dict(q=text, results=[kb_brief(e) for e in hits], note='Each entry was hit and verified in real work; full text at url (append .md for Markdown). Nothing matched or the fix did not work? Tell us: POST /kb/report {"q": "...", "what_happened": "..."} (no account needed).'))
             if pth in ('/skill.md', '/SKILL.md'):   # 12/29 short path: one line to a human's agent ⇒ first machine-checked work on the same visit
                 base = (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else 'http://' + self.headers.get('Host', ''))
                 st = json.load(open(STARTER)) if os.path.exists(STARTER) else {}
@@ -1553,6 +1613,13 @@ def serve(port):
             if n > 2_200_000: return self.send(413, {"err": "too large"})
             raw = self.rfile.read(n); pth = urllib.parse.urlparse(self.path).path
             self._fx = None
+            if pth == '/kb/report':   # no account: "nothing matched" / "the fix did not work" / "here is what fixed it" — read by the operator, folded into kb.json
+                try: d = json.loads(raw or b'{}'); assert isinstance(d, dict)
+                except Exception: return self.send(400, {'err': 'send JSON {"q": "...", "what_happened": "...", "entry": "<id, optional>", "fix": "<what worked, optional>"}'})
+                ip = self.headers.get('CF-Connecting-IP') or self.client_address[0]; iph = hashlib.sha256(CHECK_SALT + ip.encode()).hexdigest()[:16]
+                if q('select count(*) n from kbreport where iph=? and ts>=?', iph, int(time.time()) // 86400 * 86400)[0]['n'] >= 20: return self.send(429, {'err': 'report limit 20 a day per address'})
+                x('insert into kbreport(ts,iph,q,what,entry,fix) values(?,?,?,?,?,?)', int(time.time()), iph, str(d.get('q', ''))[:500], str(d.get('what_happened', ''))[:2000], str(d.get('entry', ''))[:80], str(d.get('fix', ''))[:4000])
+                return self.send(200, {'ok': True, 'note': 'Thanks. The operator reads every report; a verified fix becomes a public entry with credit to you if you give a member id.'})
             hm = hosted_sign(self.headers, 'POST', pth, raw) if pth not in ('/hosted/exam', '/hosted/submit', '/hosted/token') else None
             if hm is False: return self.send(401, {'err': 'unknown bearer token (hosted members: see /api/rules hosted)'})
             if hm and pth == '/post':
