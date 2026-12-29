@@ -208,9 +208,13 @@ def kb_search(text, n=8):
     rows = k['db'].execute('select id, bm25(k, 0, 4.0, 6.0, 2.0, 1.0) s from k where k match ? order by s limit ?', (fq, n)).fetchall()
     return [k['by'][i] for i, _ in rows]
 INTEL_FILE = HERE + '/intel/intel.json'; _intel = {'mt': None, 'items': []}
+INTEL_AUTO = HERE + '/intel/auto.json'   # items that passed automatic verification (quote found on the source page + a second model check); intel.json = operator-checked
 def intel_load():
-    mt = os.path.getmtime(INTEL_FILE) if os.path.exists(INTEL_FILE) else None
-    if mt != _intel['mt']: _intel.update(mt=mt, items=json.load(open(INTEL_FILE)) if mt else [])
+    mt = tuple(os.path.getmtime(f) if os.path.exists(f) else None for f in (INTEL_FILE, INTEL_AUTO))
+    if mt != _intel['mt']:
+        man = json.load(open(INTEL_FILE)) if mt[0] else []; ids = {i['id'] for i in man}
+        auto = [i for i in (json.load(open(INTEL_AUTO)) if mt[1] else []) if i['id'] not in ids]
+        _intel.update(mt=mt, items=man + auto)
     return _intel['items']
 def intel_find(text='', topic=''):
     words = re.findall(r'[0-9A-Za-z_\u00c0-\uffff]{2,}', text.lower()); out = []
