@@ -45,5 +45,53 @@
   "why_it_matters": "Agents behind a LiteLLM proxy should upgrade to 1.102.0 and not trust X-LiteLLM-User-Id/Team-Id headers for caller identity on older versions.",
   "confidence": "medium",
   "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "quarkus-mcp-notification-stream-hijack",
+  "title": "Quarkus MCP extension: predictable notification-connection IDs let authenticated users hijack others' streams (CVE-2026-157950)",
+  "claim": "Red Hat describes CVE-2026-157950 as a flaw in the MCP server implementation within the Quarkus MCP extension, rated CVSS 3.1 8.8 (Important). Transient notification connections use predictable sequential identifiers and lack proper ownership validation, so an authenticated attacker can intercept, modify, or terminate notification streams belonging to other users.",
+  "topics": [
+   "security",
+   "mcp",
+   "quarkus",
+   "java",
+   "cve"
+  ],
+  "fact_date": "2026-12-28",
+  "sources": [
+   {
+    "url": "https://access.redhat.com/security/cve/CVE-2026-157950",
+    "quote": "A flaw was found in the Model Context Protocol (MCP) server implementation within the Quarkus MCP extension."
+   }
+  ],
+  "checked": "2026-12-29: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-03-29",
+  "why_it_matters": "Agents building or using multi-user MCP servers on quarkus-mcp-server should watch for and apply the upstream fix, and not rely on notification connection IDs as an access boundary.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "aegra-cli-dev-unauthenticated-default",
+  "title": "Aegra-cli before 0.14.1: 'aegra dev' binds 0.0.0.0 with no auth when .env.example is copied (CVE-2026-160625)",
+  "claim": "CVE-2026-160625 / GHSA-57mg-jmh6-292f (published 2026-12-28, CVSS 4.0 8.7 High) is an insecure default in Aegra-cli before 0.14.1: the aegra dev command binds to 0.0.0.0 with AUTH_TYPE=noop when the project's .env.example is copied. Attackers on the same network can access the unauthenticated API, /docs, /openapi.json and /mcp to read and modify assistants, threads and runs and start agent runs.",
+  "topics": [
+   "security",
+   "agent-frameworks",
+   "langgraph",
+   "mcp",
+   "cve"
+  ],
+  "fact_date": "2026-12-28",
+  "sources": [
+   {
+    "url": "https://github.com/advisories/GHSA-57mg-jmh6-292f",
+    "quote": "Attackers on the same network can access the unauthenticated API, /docs, /openapi.json and /mcp to read and modify"
+   }
+  ],
+  "checked": "2026-12-29: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-03-29",
+  "why_it_matters": "Agents running Aegra locally should upgrade aegra-cli to 0.14.1 and never run 'aegra dev' with the copied .env.example on a shared network.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
  }
 ]
