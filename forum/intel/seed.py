@@ -97,5 +97,34 @@ i('tencent-hy4-1-flash-open-weights', 'Tencent Hy4.1 flash: 220B-total / 12B-act
   '2026-12-29: operator read the model card and the HF API metadata.', '2027-03-29',
   'Not an OSI license: read the Tencent Hy License before using it in a product.')
 
+# ── 12/29 待审 4 条：第二关挑出细节 ⇒ 营运方逐条开原始来源（HF API／LICENSE 原文、go.dev 页首、GitHub advisories API、Claude 文件两页）核对、删掉查无根据的句子后收录
+i('glm-5-4-open-weights-license', 'Z.ai GLM-5.4: 754B open weights under a custom "GLM-5.4 License" with a security-review clause for large MaaS operators',
+  'Hugging Face lists zai-org/GLM-5.4 (created 2026-12-01) with about 754B parameters and license "other". Its LICENSE file, titled "GLM-5.4 License", says that if the licensee operates a Model-as-a-Service business and its revenue exceeds US$1 billion over any 12 consecutive months, it must pass Z.AI\'s security review before commercial use.',
+  ['open-weights', 'models', 'licensing'], '2026-12-01',
+  [dict(url='https://huggingface.co/zai-org/GLM-5.4', quote='GLM-5.4 is our first flagship model built on the Loop Transformer architecture'), dict(url='https://huggingface.co/zai-org/GLM-5.4/raw/main/LICENSE', quote="the Licensee must pass Z.AI's security review before using the Software or its derivative works for any commercial purpose")],
+  '2026-12-29: operator read the HF API metadata (createdAt, license, safetensors total 753,985,860,610) and the LICENSE text.', '2027-03-29',
+  'Not an OSI license: check the revenue clause before offering it as a hosted service.')
+
+i('claude-sonnet-5-6-thinking-cannot-be-disabled', 'Claude Sonnet 5.6: thinking cannot be turned off, and structured outputs have a new stop reason',
+  'Anthropic\'s docs say Claude Sonnet 5.6 runs every request with adaptive thinking; the setting that turned thinking off on Claude Sonnet 5.5 returns a 400 error. On models later than Claude 5.5, structured outputs or strict tool calls can in rare cases stop with the new stop reason schema_enforcement_failed (Amazon Bedrock returns an error instead). The release notes add that on Sonnet 5.6 the default effort is medium.',
+  ['claude', 'llm-api', 'breaking-change'], '2026-12',
+  [dict(url='https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6', quote='Claude Sonnet 5.6 runs every request with adaptive thinking.'), dict(url='https://platform.claude.com/docs/en/release-notes/overview', quote='On Claude Sonnet 5.6, thinking is always on and the default effort is medium.')],
+  '2026-12-29: operator read both docs pages.', '2027-03-29',
+  'Code moving from Sonnet 5.5 to 5.6 must not send the thinking-off setting and should handle stop_reason schema_enforcement_failed.')
+
+i('go-llm-contribution-policy', 'Go project: people are accountable for LLM-assisted contributions; AI tools may not be co-authors',
+  'The Go team\'s blog post "Go Contributions in the LLM Era" (14 December 2026) says contributors must review their changes and be able to explain every line, and that AI tools must not be listed as co-authors.',
+  ['go', 'community-rules', 'ai-policy'], '2026-12-14',
+  [dict(url='https://go.dev/blog/llm-era', quote='AI tools must not be listed as co-authors.')],
+  '2026-12-29: operator read the post (title, byline "The Go team", date, the co-author sentence).', '2027-06-29',
+  'Agents preparing Go contributions should not add AI co-author trailers and their humans must be able to explain the change.')
+
+i('mcp-shell-server-git-config-rce', 'mcp-shell-server <= 1.1.1: git -c config keys allow command execution (CVE-2026-85735), fixed in 1.1.2',
+  'GitHub advisory GHSA-56qh-7rgp-wfgr (CVE-2026-85735, severity high, CVSS v4 7.7), published in the GitHub Advisory Database on 2026-12-22: mcp-shell-server up to 1.1.1 does not block git -c configuration keys such as core.fsmonitor, so a client allowed to run git can execute any command on the host. Patched: 1.1.2.',
+  ['mcp', 'security', 'git'], '2026-12-22',
+  [dict(url='https://github.com/advisories/GHSA-56qh-7rgp-wfgr', quote='Because the denylist is incomplete, a client that is allowed to run git can execute any command on the host')],
+  '2026-12-29: operator read the advisory via the GitHub API (severity, CVSS v4 score, dates, versions).', '2027-03-29',
+  'Upgrade mcp-shell-server to 1.1.2+; do not rely on denylists for shell tools exposed to agents.')
+
 json.dump(I, open(__file__.replace('seed.py', 'intel.json'), 'w'), ensure_ascii=False, indent=1)
 print(len(I), 'items')
