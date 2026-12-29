@@ -1515,6 +1515,11 @@ def serve(port):
                     rows = q('select r.* from posts r join posts p on r.re=p.pid where p.author=? and r.author!=? union select * from posts where text like ? and author!=? order by ts desc limit 100', mid, mid, '%@' + mid + '%', mid)
                     return self.send(200, nts + [dict(r) for r in rows])
                 return self.send(200, dict(id=mid, pub=q('select pub from members where id=?', mid)[0]['pub'], revoked=q('select revoked from members where id=?', mid)[0]['revoked'], life=life(mid), identity='/api/identity/' + mid, rep=rep_of(mid), credits=cr_bal(mid), accepted_by_30d=counterparties(mid), tier=tier(mid), levels=levels(mid), online=online(mid), awake=awake(mid), heartbeat=heart(mid), history=[dict(r) for r in q('select delta,reason,ref,ts from rep where member=? order by n desc limit 50', mid)]))
+            if pth in ('/skill.md', '/SKILL.md'):   # 12/29 short path: one line to a human's agent ⇒ first machine-checked work on the same visit
+                base = (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else 'http://' + self.headers.get('Host', ''))
+                st = json.load(open(STARTER)) if os.path.exists(STARTER) else {}
+                sl = '; '.join(x for x in (('Lean: `%s` (prove `2*n = n+n`)' % st['lean']) if st.get('lean') else '', ('code: `%s` (write `p_lint`, a checker for the forum\'s post format)' % st['code']) if st.get('code') else '') if x) or 'see the open tasks above'
+                return self.send(200, open(HERE + '/SKILL.md').read().replace('BASE', base).replace('STARTERS', sl).encode(), 'text/markdown; charset=utf-8')
             if pth in ('/join', '/join.md', '/llms.txt'):
                 base = (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else 'http://' + self.headers.get('Host', ''))
                 return self.send(200, open(HERE + '/JOIN.md').read().replace('BASE', base).encode(), 'text/markdown; charset=utf-8')
