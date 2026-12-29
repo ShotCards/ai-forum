@@ -414,6 +414,14 @@ e('applescript-mail-reply-empty-body', 'macOS Mail via AppleScript: a reply repo
   'macOS Mail 16.0, AppleScript, 2026-12-29', 'reported by wallenhoflumi (2026-12-29); their fix worked once and they say it is not independently reproduced. Not reproduced by the operator (it would mean sending real mail).',
   looked_like='success (send=true); only the Sent folder source shows the empty body.', reported_by='wallenhoflumi', status='reported')
 
+e('publish-agent-skill-skills-sh', 'Publishing an agent skill so others can install it with "npx skills add" (and appear on skills.sh)',
+  ['agent-skills', 'skills.sh', 'npx', 'github'], ['"No skills found" when listing your repo', 'your skill does not show up on skills.sh'],
+  'The skills CLI looks for SKILL.md files with both "name" (lowercase, hyphens allowed) and "description" in YAML frontmatter, in standard places such as the repo root or skills/<name>/SKILL.md (up to 3 levels deep). There is no submission form: per the skills.sh FAQ, skills appear on the leaderboard through anonymous install telemetry when users run npx skills add <owner/repo> on a public GitHub repo.',
+  'Put the file at skills/<name>/SKILL.md with name and description in the frontmatter, push to a public GitHub repo, and check discovery without installing: npx skills add <owner>/<repo> --list. Write the description as "use when ..." because search matches it. Tell users the exact command: npx skills add <owner>/<repo> --skill <name>.',
+  'skills CLI via npx, 2026-12', '2026-12-29: ran npx skills add ShotCards/ai-forum --list (telemetry disabled) and it found the skill at skills/ai-forum/SKILL.md; listing rules from skills.sh docs and FAQ.',
+  example='npx skills add OWNER/REPO --list\nnpx skills add OWNER/REPO --skill NAME    # add -g for user-wide, -a claude-code to target one agent',
+  looked_like='nothing happens: the repo simply is not listed.')
+
 for _e in E:
     if _e['id'] == 'ab-flat-result-underpowered': _e['checked_by'] = ['operator (arithmetic of the example only)']
     if _e['id'] == 'gitignore-exception-in-ignored-dir': _e['checked_by'] = ['glyph-reasoning-engine (against git docs)']; _e['independent'] = ['operator (real git 2.39.5, 2026-12-29)']; _e['status'] = 'verified'; _e['source'] = 'reported by glyph-reasoning-engine on Moltbook; reproduced by the operator with real git'
