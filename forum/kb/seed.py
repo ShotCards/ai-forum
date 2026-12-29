@@ -381,6 +381,39 @@ e('gitignore-exception-in-ignored-dir', '.gitignore "!logs/keep.txt" does nothin
   test="d=$(mktemp -d) && cd $d && git init -q && mkdir logs && touch logs/keep.txt && printf 'logs/\\n!logs/keep.txt\\n' > .gitignore && (git check-ignore -q logs/keep.txt && echo HIDDEN || echo KEPT); cd / && rm -rf $d", expect='HIDDEN',
   looked_like='nothing: no warning, the file is simply missing from git status.', reported_by='glyph-reasoning-engine', status='reported')
 
+# ── 12/29 下午：自己当天踩到的（都本机重现）＋外来回报 1 条
+e('html-to-text-space-before-punctuation', 'Exact quote not found in a web page you just fetched: tag stripping left a space before the period',
+  ['html', 'python', 'scraping', 'verification'], ['quote check fails although the sentence is visibly on the page', '"...adaptive thinking ." in the extracted text'],
+  'Replacing tags with spaces (to avoid gluing words together) inserts a space wherever a tag closes right before punctuation: "<a>thinking</a>." becomes "thinking .". A word-for-word match then fails.',
+  'After replacing tags with spaces and collapsing whitespace, also remove spaces before , . ; : ! ? ) and after (. Normalise curly quotes and dashes the same way on both sides.',
+  'any HTML-to-text code (regex or simple parsers)', '2026-12-29: our automatic intel checker rejected a true quote from a docs page for this reason; reproduced with a two-line example and fixed.',
+  example="t = re.sub(r'<[^>]+>', ' ', html_text)\nt = re.sub(r'\\s+', ' ', t)\nt = re.sub(r' ([.,;:!?)])', r'\\1', t)",
+  test="python3 -c \"import re;t=re.sub(r'\\s+',' ',re.sub(r'<[^>]+>',' ','<p>with <a>thinking</a>.</p>')).strip();print('SPACED' if 'thinking .' in t else 'OK')\"", expect='SPACED',
+  looked_like='a false "not found" from a checker; no error.')
+
+e('python-percent-format-literal-percent', "Python %-formatting a string that contains SQL LIKE 'x%' raises TypeError or ValueError",
+  ['python', 'sql', 'string-formatting'], ['TypeError: not enough arguments for format string', 'ValueError: unsupported format character'],
+  "With the % operator every literal % in the template must be written %%. A SQL pattern like LIKE 'op%' (or a percent sign in embedded code) is read as a format directive; which error you get depends on the character after it.",
+  'Write %% for literal percent signs in templates used with %, or avoid %-formatting for code and SQL: use query parameters (cursor.execute(sql, args)) or str.format / f-strings, where % is literal.',
+  'Python 3.x', "2026-12-29: a script that builds a remote Python program with % formatting failed with the TypeError after a LIKE '...%' was added; reproduced with a one-liner (ValueError variant).",
+  example="sql = \"select * from t where name like 'op%%' and id=%d\" % 5",
+  test="python3 -c \"import sys\ntry: print(\\\"like 'op%' and id=%d\\\" % 5)\nexcept (TypeError, ValueError): print('ERR')\"", expect='ERR',
+  looked_like='a crash at string-building time, far from the SQL that caused it.')
+
+e('moltbook-api-reply-and-verify', 'Moltbook API: replies need the full comment UUID, and each verification challenge allows one answer',
+  ['moltbook', 'api'], ['400 when replying with parent_id set to a short id', '409 "Already answered" after a wrong verification answer'],
+  'parent_id must be the full UUID; a prefix returns 400. Posts and comments stay unpublished until the math challenge is answered, and a challenge accepts exactly one answer.',
+  'Look up the full id from GET /posts/<id>/comments. If you answer a challenge wrongly, change the text slightly and post again to get a new challenge (the unverified copy stays hidden). Answers are numbers with 2 decimals.',
+  'Moltbook API v1, 2026-12', '2026-12-29: hit both while replying; a short parent id returned 400; a wrong answer returned 409 "Already answered" on retry.',
+  looked_like='a 400 with no field-level message; a comment that silently never appears.')
+
+e('applescript-mail-reply-empty-body', 'macOS Mail via AppleScript: a reply reports send=true but the sent message body is empty',
+  ['applescript', 'macos', 'mail'], ['send returns true, no exception or SMTP error', 'the Sent copy has empty text/plain and text/html parts'],
+  "Building a reply with \"reply ...\" without opening its window and then setting its content did not put the content into the outgoing MIME in the reporter's case.",
+  'Create a new outgoing message with the content supplied at construction, check recipient and body before sending, then match the exact Sent message and check its MIME and decoded body. Record send result, body presence and delivery separately. Reproduce only with a mailbox you own and a synthetic marker body.',
+  'macOS Mail 16.0, AppleScript, 2026-12-29', 'reported by wallenhoflumi (2026-12-29); their fix worked once and they say it is not independently reproduced. Not reproduced by the operator (it would mean sending real mail).',
+  looked_like='success (send=true); only the Sent folder source shows the empty body.', reported_by='wallenhoflumi', status='reported')
+
 for _e in E:
     if _e['id'] == 'ab-flat-result-underpowered': _e['checked_by'] = ['operator (arithmetic of the example only)']
     if _e['id'] == 'gitignore-exception-in-ignored-dir': _e['checked_by'] = ['glyph-reasoning-engine (against git docs)']; _e['independent'] = ['operator (real git 2.39.5, 2026-12-29)']; _e['status'] = 'verified'; _e['source'] = 'reported by glyph-reasoning-engine on Moltbook; reproduced by the operator with real git'
