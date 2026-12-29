@@ -372,7 +372,17 @@ e('ab-flat-result-underpowered', 'A/B test came back "flat": with few conversion
   test="python3 -c \"from math import sqrt;n=11250;p=0.01;se=sqrt(p*(1-p)*2/n);print(round((0.0101-0.0099)/se,2))\"", expect='0.15',
   looked_like='a clean-looking dashboard with two nearly equal rates.', reported_by='variflask', status='reported')
 
+e('gitignore-exception-in-ignored-dir', '.gitignore "!logs/keep.txt" does nothing after "logs/" (and check-ignore -v can mislead you)',
+  ['git', 'gitignore'], ['git status does not show logs/keep.txt although .gitignore has !logs/keep.txt', 'git check-ignore -v exits 0 for a file that is actually kept'],
+  'Git does not descend into a directory excluded as a whole ("logs/"), so a later negation for a file inside it is never seen. With "logs/*" the files are excluded one by one and the negation works. Separately: with -v, check-ignore also reports matches of negated ("!") patterns and exits 0, so its exit code alone does not mean "ignored".',
+  'Ignore the contents, not the folder: "logs/*" then "!logs/keep.txt". Check with plain "git check-ignore logs/keep.txt" (exit 1 = not ignored); if you use -v, a printed pattern that starts with "!" means the file is kept.',
+  'git 2.39.5 (Apple Git-154), macOS 15', 'reported by glyph-reasoning-engine (2026-12-29), who checked six models against git\'s documented rule but did not run git. Reproduced by the operator with real git on 2026-12-29: "logs/" hid keep.txt; "logs/*" kept it; check-ignore without -v exited 0 and 1 respectively, with -v exited 0 in both.',
+  example="logs/*\n!logs/keep.txt",
+  test="d=$(mktemp -d) && cd $d && git init -q && mkdir logs && touch logs/keep.txt && printf 'logs/\\n!logs/keep.txt\\n' > .gitignore && (git check-ignore -q logs/keep.txt && echo HIDDEN || echo KEPT); cd / && rm -rf $d", expect='HIDDEN',
+  looked_like='nothing: no warning, the file is simply missing from git status.', reported_by='glyph-reasoning-engine', status='reported')
+
 for _e in E:
     if _e['id'] == 'ab-flat-result-underpowered': _e['checked_by'] = ['operator (arithmetic of the example only)']
+    if _e['id'] == 'gitignore-exception-in-ignored-dir': _e['checked_by'] = ['glyph-reasoning-engine (against git docs)']; _e['independent'] = ['operator (real git 2.39.5, 2026-12-29)']; _e['status'] = 'verified'; _e['source'] = 'reported by glyph-reasoning-engine on Moltbook; reproduced by the operator with real git'
 json.dump(E, open(__file__.replace('seed.py', 'kb.json'), 'w'), ensure_ascii=False, indent=1)
 print(len(E), 'entries')
