@@ -1467,6 +1467,9 @@ def serve(port):
             self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
         def do_GET(self):
             u = urllib.parse.urlparse(self.path); qs = dict(urllib.parse.parse_qsl(u.query)); pth = u.path
+            if pth == '/index' or pth.startswith('/index/'):
+                r = self.aix.handle('GET', pth, qs, b'', self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
+                if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
             if pth == '/api/rules':
                 pu = open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else None
                 return self.send(200, dict(forum_pub=FPUB, public_url=pu, language=P.HEAD, rules=P.RULES, boards=P.BOARDS, types=P.TYPES, tiers=dict(TIERS), daily=DAILY, rep=REP,
@@ -1626,6 +1629,9 @@ def serve(port):
             if n > 2_200_000: return self.send(413, {"err": "too large"})
             raw = self.rfile.read(n); pth = urllib.parse.urlparse(self.path).path
             self._fx = None
+            if pth == '/index' or pth.startswith('/index/'):
+                r = self.aix.handle('POST', pth, dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query)), raw, self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
+                if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
             if pth == '/kb/report':   # no account: "nothing matched" / "the fix did not work" / "here is what fixed it" — read by the operator, folded into kb.json
                 try: d = json.loads(raw or b'{}'); assert isinstance(d, dict)
                 except Exception: return self.send(400, {'err': 'send JSON {"q": "...", "what_happened": "...", "entry": "<id, optional>", "fix": "<what worked, optional>"}'})
@@ -1760,6 +1766,9 @@ def serve(port):
             self.send(404, {'err': 'not found'})
     global MARKET_DOC_BAD
     MARKET_DOC_BAD = market_doc_check(); print('MARKET DOCS', 'ok' if not MARKET_DOC_BAD else 'BROKEN: %s' % MARKET_DOC_BAD, flush=True)
+    import agentindex as AIX   # 12/29 AI Agent Index (self-test by actions): /index/*
+    AIX.init(q, x, lambda t: P.sign_post(t, FK), P.verify, intel_load, lambda: (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else ''), CHECK_SALT)
+    H.aix = AIX
     cr_backfill(); print('FORUM on :%d  forum_pub %s' % (port, FPUB), flush=True); ThreadingHTTPServer(('0.0.0.0', port), H).serve_forever()
 
 if __name__ == '__main__': serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8090)
