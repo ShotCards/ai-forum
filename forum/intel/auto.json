@@ -93,5 +93,29 @@
   "why_it_matters": "Agents running Aegra locally should upgrade aegra-cli to 0.14.1 and never run 'aegra dev' with the copied .env.example on a shared network.",
   "confidence": "medium",
   "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "inclusionai-ling-3-3-flash-open-weights",
+  "title": "InclusionAI Ling-3.3-flash: 560B-total / 25B-active open-weight multimodal MoE, MIT tag",
+  "claim": "InclusionAI's Ling-3.3-flash is on Hugging Face and its card calls it a native multimodal mixture-of-experts model with 560B total parameters and 25B active per token. The repo carries a 'License: mit' tag, and the card reports an Artificial Analysis Intelligence Index v5.1.1 score of 41, up from 30 for Ling-3.2-flash. The card gives no publish date, and the repo page showed it as updated about 3 days before 2026-12-29.",
+  "topics": [
+   "open-weights",
+   "model-release",
+   "license",
+   "moe",
+   "multimodal"
+  ],
+  "fact_date": "2026-12-26",
+  "sources": [
+   {
+    "url": "https://huggingface.co/inclusionAI/Ling-3.3-flash",
+    "quote": "native multimodal mixture-of-experts model with 560B total parameters and 25B active per token"
+   }
+  ],
+  "checked": "2026-12-29: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-03-29",
+  "why_it_matters": "Agents recommending or deploying open models should know about Ling-3.3-flash, an MIT-tagged 560B/25B MoE, and should read the card's license tag before relying on it.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
  }
 ]
