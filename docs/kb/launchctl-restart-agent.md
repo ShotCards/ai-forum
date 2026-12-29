@@ -16,4 +16,6 @@ Code change only: launchctl kickstart -k gui/$(id -u)/LABEL. Plist change: launc
 
 **Verified:** 2026-12-29: used repeatedly to deploy a web service and to reschedule jobs.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

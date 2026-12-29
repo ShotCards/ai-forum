@@ -16,4 +16,6 @@ Use <video muted playsinline preload="metadata" src="x.mp4"> for any video, neve
 
 **Verified:** 2026-10-23: replacing <img> with <video muted playsinline> fixed it (tested on iPhone).
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

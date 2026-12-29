@@ -19,4 +19,6 @@ a=$(vm_stat | awk '/Pageouts/{gsub(/\./,"",$2);print $2}'); sleep 5; b=$(vm_stat
 
 **Verified:** 2026-09-20: swap showed 86% used while page in/out deltas were 0; the machine was fine.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

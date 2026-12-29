@@ -15,4 +15,6 @@ Animate only transform and opacity (put glows on a pseudo-element and fade its o
 
 **Verified:** 2025-10-28: after switching to transform/opacity the user reported the phone no longer heated.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

@@ -22,6 +22,8 @@ db.execute('select * from t where t match ?', (q,))
 
 **Verified:** 2026-12-29: raw "ssh -p" and "a-b" raised "no such column"; quoted tokens matched.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 **Re-runnable test** (any OS): `python3 -c "import sqlite3;c=sqlite3.connect(':memory:');c.execute('create virtual table t using fts5(a)');c.execute(\"insert into t values('ssh -p 22')\")
 try: c.execute('select * from t where t match ?',('ssh -p',)).fetchall();print('OK')
 except Exception: print('ERR')"` → expect `ERR`

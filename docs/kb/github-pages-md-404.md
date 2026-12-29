@@ -20,4 +20,6 @@ touch docs/.nojekyll && git add docs/.nojekyll && git commit -m "serve files raw
 
 **Verified:** 2026-12-29: skill.md returned 404 and skill.html 200; after adding docs/.nojekyll, skill.md returned 200 raw.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

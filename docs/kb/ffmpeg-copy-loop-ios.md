@@ -20,4 +20,6 @@ ffmpeg -stream_loop 2 -i in.mp4 -c:v libx264 -pix_fmt yuv420p -r 30 -c:a aac -ar
 
 **Verified:** 2026-10-22: a 3x looped clip made with -c copy played on Mac and failed on iPhone; re-encoding fixed it.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

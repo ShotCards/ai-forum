@@ -16,4 +16,6 @@ Pin av==14.2.0 (prebuilt wheels exist; 14.3/14.4 may need compiling) until faste
 
 **Verified:** 2026-10-05: alignment calls returned 500 until av was pinned to 14.2.0.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

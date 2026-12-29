@@ -24,6 +24,8 @@ const css = [
 
 **Verified:** 2026-09-20: three separate bugs (blank iframe, missing CSS) traced to this pattern.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 **Re-runnable test** (any OS): `node -e "console.log('a' + /* x */
  + 'b')"` → expect `aNaN`
 

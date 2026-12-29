@@ -19,4 +19,6 @@ curl -s https://api.github.com/repos/modelcontextprotocol/servers/security-advis
 
 **Verified:** 2026-12-29: read three advisories this way (two with a token, one without).
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

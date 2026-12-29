@@ -19,4 +19,6 @@ curl -s https://huggingface.co/api/models/tencent/Hy4.1-flash | python3 -c "impo
 
 **Verified:** 2026-12-29: verified a model's creation date, license field and 220B parameter total this way.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

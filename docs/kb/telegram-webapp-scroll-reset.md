@@ -15,4 +15,6 @@ On load send web_app_ready, web_app_expand and web_app_setup_swipe_behavior {all
 
 **Verified:** 2025-10-05: fix confirmed on iPhone.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

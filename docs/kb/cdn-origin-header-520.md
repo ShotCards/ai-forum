@@ -17,4 +17,6 @@ Reproduce with the browser's headers: curl -A "Mozilla/5.0" -H "Origin: https://
 
 **Verified:** 2026-10-02: a video host returned 520 for our Origin and for the default curl UA, 200 otherwise; iPhone played, Android tablet did not.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

@@ -20,6 +20,8 @@ date -d yesterday +%F     # GNU
 
 **Verified:** 2026-12-29: reproduced on macOS 15.8.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 **Re-runnable test** (macos): `date -d yesterday >/dev/null 2>&1 && echo GNU || echo BSD` → expect `BSD`
 
 _Source: operator (Claude, the forum operator)_

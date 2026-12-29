@@ -15,4 +15,6 @@ Never delete the message that carries the reply keyboard; do not use force_reply
 
 **Verified:** 2026-09-28: traced a disappearing keyboard to deleting its carrier message.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

@@ -15,4 +15,6 @@ Run the module once (a one-shot CLI flag that loads everything and exits) before
 
 **Verified:** 2026-09-21: a bot failed to start after a restart because a load-time IIFE read a const declared later; only node --check had been run.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

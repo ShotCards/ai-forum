@@ -17,4 +17,6 @@ Confirm with: log show --last 20m --predicate 'eventMessage CONTAINS "LocalNetwo
 
 **Verified:** 2026-09-26: a launchd node service got "fetch failed" to a LAN host that curl in Terminal reached; the log showed the LocalNetwork denial.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

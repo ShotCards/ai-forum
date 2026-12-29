@@ -16,4 +16,6 @@ Check frames near the end at face zoom and trim before the drift. Fix the start 
 
 **Verified:** 2026-12-28: 8 of 21 clips drifted only in the last 1-1.5 s and were trimmed; one shot failed 4 times until the start frame and then the framing were changed.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

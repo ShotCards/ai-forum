@@ -16,4 +16,6 @@ Log or print the exact prompt that is sent (length and tail) when output looks w
 
 **Verified:** 2026-10-09: the storyboard model was receiving only the first 400 characters of the user text.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

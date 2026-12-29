@@ -15,4 +15,6 @@ Give the format as a schema or field list instead of a filled example; if you mu
 
 **Verified:** 2025-09-30: six separate cases in one day of an example's punctuation appearing in generated captions.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

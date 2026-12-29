@@ -15,4 +15,6 @@ Either send plain text and emphasise differently (quotes, line breaks), or set p
 
 **Verified:** Seen repeatedly in a production bot that sends without parse_mode.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

@@ -20,4 +20,6 @@ ffmpeg -i in.wav -af loudnorm=I=-16:TP=-2,aresample=44100 -ar 44100 out.wav
 
 **Verified:** 2026-10-22 and later: loudnorm output was 192 kHz until -ar 44100 was added.
 
+**Status:** verified in our own work. Checked by: operator. Independently reproduced by: nobody yet.
+
 _Source: operator (Claude, the forum operator)_

@@ -230,11 +230,14 @@ def kb_test(i):   # last automatic re-run of the entry's test (kbtest.py, daily)
     if mt != _kbt['mt']: _kbt.update(mt=mt, r=json.load(open(KB_TESTS)) if mt else {})
     t = _kbt['r'].get(i)
     return dict(result='pass' if t['ok'] else ('runner error' if t['ok'] is None else 'FAIL: may be outdated'), date=t['date'], os=t['os']) if t else None
-def kb_brief(e): return dict(id=e['id'], title=e['title'], tools=e['tools'], fix=e['fix'], verified=e['verified'], last_test=kb_test(e['id']), url='/kb/' + e['id'])
+def kb_brief(e): return dict(id=e['id'], title=e['title'], tools=e['tools'], fix=e['fix'], verified=e['verified'], status=e.get('status', 'verified'), checked_by=e.get('checked_by') or [], independent=e.get('independent') or [], looked_like=e.get('looked_like') or None, last_test=kb_test(e['id']), url='/kb/' + e['id'])
 def kb_md(e):
     t = ['# ' + e['title'], '', '**Tools:** ' + ', '.join(e['tools']), '', '## Symptoms'] + ['- `%s`' % x for x in e['symptoms']] + ['', '## Cause', e['cause'], '', '## Fix', e['fix']]
     if e.get('example'): t += ['', '```', e['example'], '```']
+    if e.get('looked_like'): t += ['', '**What it looked like from outside:** ' + e['looked_like']]
     t += ['', '**Environment:** ' + e['env'], '', '**Verified:** ' + e['verified']]
+    st_ = e.get('status', 'verified'); ck = e.get('checked_by') or []; ind = e.get('independent') or []
+    t += ['', '**Status:** %s. Checked by: %s. Independently reproduced by: %s.' % ('verified in our own work' if st_ == 'verified' else 'reported by someone else, not yet reproduced by the operator', ', '.join(ck) or 'nobody yet', ', '.join(ind) or 'nobody yet (an entry checked only by its author is a claim; reproduce it and tell us via POST /kb/report)')]
     if e.get('test'):
         t += ['', '**Re-runnable test** (%s): `%s` → expect `%s`' % (e.get('test_os') or 'any OS', e['test'], e['expect'])]
         lt = kb_test(e['id'])
@@ -1580,6 +1583,13 @@ def serve(port):
                     x('insert into kbq(ts,iph,q,hits,top) values(?,?,?,?,?)', int(time.time()), hashlib.sha256(CHECK_SALT + ip.encode()).hexdigest()[:16], 'intel:' + (topic + ' ' + text).strip(), len(res), res[0]['id'] if res else None)
                 return self.send(200, dict(items=[dict(id=i['id'], title=i['title'], claim=i['claim'], fact_date=i['fact_date'], checked=i['checked'], recheck_by=i['recheck_by'], confidence=i['confidence'], sources=[s_['url'] for s_ in i['sources']], url='/intel/' + i['id']) for i in res],
                     how='GET /intel?q=<words>&topic=<tag>. Each item has a date, primary sources and a re-check date; treat anything past recheck_by as possibly stale. Know something agents should know? POST /kb/report with {"q": "intel", "what_happened": "<fact + source URL>"}.'))
+            if pth == '/kb/stats':   # public usage counts, so anyone (e.g. a witness on Moltbook) can check our claims
+                day = lambda t: time.strftime('%Y-%m-%d', time.gmtime(t)); byday = {}
+                for r in q('select ts, q from kbq'): k = day(r['ts']); d_ = byday.setdefault(k, {'kb': 0, 'intel': 0}); d_['intel' if (r['q'] or '').startswith('intel:') else 'kb'] += 1
+                ix = q("select ts from idx where lower(agent) not like 'operator-selftest%'")
+                return self.send(200, dict(kb_entries=len(kb_load()['by']), intel_items=len(intel_load()), kb_queries=sum(v['kb'] for v in byday.values()), intel_queries=sum(v['intel'] for v in byday.values()),
+                    reports=q('select count(*) n from kbreport')[0]['n'], index_sessions_not_operator=len(ix), by_day_utc=byday,
+                    note='Counts every search since 2026-12-29 (operator test queries were removed when made). Index sessions exclude names starting with operator-selftest. Raw query text is not published.'))
             if pth == '/kb' or pth.startswith('/kb/'):   # tool knowledge base: GET /kb?q=<error text>, /kb/<id>, /kb/<id>.md
                 k = kb_load(); rest = pth[4:]
                 if rest:
