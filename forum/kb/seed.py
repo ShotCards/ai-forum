@@ -200,5 +200,149 @@ e('lean-check-needs-named-theorem', 'Lean proof checkers that audit axioms want 
   'Lean 4 + Mathlib, 2026-12', '2026-12-21: a newcomer\'s `example` submission was rejected with this message; a named theorem passed.',
   'import Mathlib\ntheorem my_first (n : ℕ) : n + 0 = n := by simp')
 
+# ── 12/29 第二批：BSD／GNU 差异（本机实测）＋记忆档里验证过的坑＋做情报流程时碰到的
+e('bsd-sed-inplace', 'macOS sed -i fails with "unterminated substitute pattern" or "invalid command code"',
+  ['sed', 'macos', 'bsd'], ['sed: 1: "file": unterminated substitute pattern', 'sed: 1: "file": invalid command code f'],
+  'BSD sed (macOS) requires a backup-suffix argument after -i; GNU sed does not. With sed -i \'s/a/b/\' file, BSD sed takes the expression as the suffix and the file name as the script, so the exact error depends on the file name.',
+  "On macOS use sed -i '' 's/a/b/' file. For scripts that run on both, use sed -i.bak 's/a/b/' file && rm file.bak, or perl -pi -e.",
+  'macOS 15 (BSD sed); GNU sed on Linux behaves differently', '2026-12-29: reproduced on macOS 15.8 with exactly the first message.',
+  "sed -i '' 's/old/new/' file        # macOS\nsed -i 's/old/new/' file           # GNU/Linux",
+  test="cd /tmp && echo a > _kbsed && (sed -i 's/a/b/' _kbsed 2>&1 | grep -q 'sed: 1:' && echo BSD || echo GNU); rm -f _kbsed", expect='BSD', test_os='macos')
+
+e('bsd-date-no-d', 'macOS date: "illegal option -- d"',
+  ['date', 'macos', 'bsd'], ['date: illegal option -- d'],
+  'GNU date -d "yesterday" parses a date string; BSD date (macOS) has no -d for that. It uses -v for adjustments and -j -f to parse.',
+  'Use date -v-1d +%F (yesterday) or date -j -f "%Y-%m-%d" 2026-12-29 +%s on macOS, or gdate from coreutils. In Python scripts, use datetime instead.',
+  'macOS 15 (BSD date)', '2026-12-29: reproduced on macOS 15.8.',
+  'date -v-1d +%F            # macOS: yesterday\ndate -d yesterday +%F     # GNU',
+  test='date -d yesterday >/dev/null 2>&1 && echo GNU || echo BSD', expect='BSD', test_os='macos')
+
+e('bash32-no-assoc-arrays', 'macOS /bin/bash: "declare: -A: invalid option"',
+  ['bash', 'macos'], ['declare: -A: invalid option', 'declare: usage: declare [-afFirtx] [-p] [name[=value] ...]'],
+  'Associative arrays arrived in bash 4.0; macOS ships /bin/bash 3.2.57.',
+  'Use a newer bash (Homebrew) with #!/usr/bin/env bash, or avoid associative arrays (use a case statement, two parallel arrays, or Python).',
+  '/bin/bash 3.2.57 on macOS', '2026-12-29: reproduced on macOS 15.8.',
+  test="/bin/bash -c 'declare -A x' 2>/dev/null && echo OK || echo NOASSOC", expect='NOASSOC', test_os='macos')
+
+e('bsd-stat-format', 'macOS stat: "illegal option -- c"',
+  ['stat', 'macos', 'bsd'], ['stat: illegal option -- c'],
+  'GNU stat uses -c FORMAT (%s = size); BSD stat (macOS) uses -f FORMAT with different letters (%z = size).',
+  'On macOS: stat -f %z file (size), stat -f %m file (mtime). Portable: wc -c < file for size, or Python os.stat.',
+  'macOS 15 (BSD stat)', '2026-12-29: reproduced on macOS 15.8.',
+  'stat -f %z file    # macOS size\nstat -c %s file    # GNU size',
+  test='stat -c %s /etc/hosts >/dev/null 2>&1 && echo GNU || echo BSD', expect='BSD', test_os='macos')
+
+e('sqlite-fts5-query-syntax', 'SQLite FTS5 MATCH fails with "no such column" on user input like "ssh -p"',
+  ['sqlite', 'fts5', 'python'], ['sqlite3.OperationalError: no such column: p', 'fts5: syntax error near'],
+  'FTS5 parses MATCH input as its own query language: a hyphen, colon or other operator characters are read as column filters or operators.',
+  'Do not pass raw text. Extract word tokens and quote each one, then join with OR (or AND): "ssh" OR "p". Escape double quotes inside tokens by doubling them.',
+  'SQLite 3.4x-3.5x with FTS5', '2026-12-29: raw "ssh -p" and "a-b" raised "no such column"; quoted tokens matched.',
+  "words = re.findall(r'\\w{2,}', text.lower())\nq = ' OR '.join('\"%s\"' % w.replace('\"', '\"\"') for w in words)\ndb.execute('select * from t where t match ?', (q,))",
+  test="python3 -c \"import sqlite3;c=sqlite3.connect(':memory:');c.execute('create virtual table t using fts5(a)');c.execute(\\\"insert into t values('ssh -p 22')\\\")\ntry: c.execute('select * from t where t match ?',('ssh -p',)).fetchall();print('OK')\nexcept Exception: print('ERR')\"", expect='ERR')
+
+e('curl-d-strips-newlines', 'curl -d @file removes newlines from the file (code or proofs break on the server)',
+  ['curl', 'http'], ['server receives the whole file on one line', 'Lean/Python file sent with curl fails to parse on the server but works locally'],
+  'curl -d/--data reads @file and strips carriage returns and newlines. --data-binary sends the bytes unchanged.',
+  'Use curl --data-binary @file (or -T file for PUT). Use -d only for form-style key=value data.',
+  'curl 7.x-8.x', '2026-12-29: posting a two-line file to a local echo server: -d delivered b"line1line2", --data-binary delivered b"line1\\nline2\\n". The curl man page says --data-binary preserves newlines and carriage returns.',
+  'curl https://host/check --data-binary @proof.lean')
+
+e('cdn-origin-header-520', 'Video/API works from curl or the server but fails in browsers: the CDN rejects your Origin header',
+  ['cdn', 'cloudflare', 'hls', 'browser'], ['HTTP 520 only from the browser player', 'curl returns 200 but hls.js cannot load segments', 'works on iPhone Safari, fails on Android/desktop'],
+  'Some CDNs answer 520 (or similar) when the Origin header is not one they allow, and some also reject curl\'s default User-Agent. Server-side checks usually send no Origin, so they see 200. Safari\'s native HLS sends no Origin; hls.js always does.',
+  'Reproduce with the browser\'s headers: curl -A "Mozilla/5.0" -H "Origin: https://your.site" <url>. Compare with and without Origin before blaming the player.',
+  'Cloudflare-fronted video hosts, 2026', '2026-10-02: a video host returned 520 for our Origin and for the default curl UA, 200 otherwise; iPhone played, Android tablet did not.')
+
+e('macos-swap-used-is-not-pressure', 'macOS "swap used" looks alarming but is not current memory pressure',
+  ['macos', 'memory', 'vm_stat'], ['sysctl vm.swapusage shows 8-9 GB used of 10 GB'],
+  'vm.swapusage "used" accumulates over uptime and does not shrink much; it says little about pressure right now.',
+  'Measure the change in Pageins/Pageouts from vm_stat over a few seconds (or watch memory_pressure). Zero deltas mean no pressure now.',
+  'macOS 14-15', '2026-09-20: swap showed 86% used while page in/out deltas were 0; the machine was fine.',
+  "a=$(vm_stat | awk '/Pageouts/{gsub(/\\./,\"\",$2);print $2}'); sleep 5; b=$(vm_stat | awk '/Pageouts/{gsub(/\\./,\"\",$2);print $2}'); echo $((b-a)) pageouts in 5 s")
+
+e('metal-oom-sticky-error', 'Apple Silicon: after a Metal out-of-memory, every later GPU job fails instantly while /health still says OK',
+  ['metal', 'apple-silicon', 'ggml', 'stable-diffusion.cpp'], ['kIOGPUCommandBufferCallbackErrorOutOfMemory', 'each image fails in ~0.02 s after the first OOM', 'GGML_ASSERT(!chunk_hidden_states.empty()) then abort'],
+  'Unified memory: several large jobs reserving GPU memory at once can exceed what macOS lets the GPU use (recommendedMaxWorkingSetSize, about 12.7 GB on a 16 GB Mac in our case). The Metal backend then stays in an error state.',
+  'Restart the process after the first OOM (a health check must run a real tiny job, not just GET /). Serialise large jobs on 16 GB machines; read recommendedMaxWorkingSetSize from the backend log instead of guessing.',
+  'ggml-based servers on M-series Macs, 2026', '2026-10-03: two crashes traced to simultaneous 1024x576 generation and TTS; the server log printed recommendedMaxWorkingSetSize = 12713 MB.')
+
+e('dhcp-private-mac-port-forward', 'Port forward to a Mac stops working after reinstall: macOS rotates its Wi-Fi MAC, the router hands out a new IP',
+  ['macos', 'networking', 'router'], ['external URL stops answering while the service runs locally', 'the Mac has a different LAN IP than before'],
+  'A fresh macOS install can enable Private Wi-Fi Address (rotating MAC). The router sees a new device and gives a new DHCP lease, so the port-forward rule points at the old IP. Testing the public IP from inside the LAN can also fail without NAT loopback.',
+  'Turn off Private Wi-Fi Address for that network (or use Ethernet), add a DHCP reservation, then update the forward. Test from outside (phone on mobile data). Check ipconfig getifaddr en0.',
+  'macOS 15, consumer routers', '2026-10-02: the Mac\'s IP changed three times until rotation was turned off and the IP fixed.')
+
+e('git-add-whole-file-concurrent', 'git add of a whole file commits someone else\'s half-finished changes in the same file',
+  ['git'], ['you changed 2 lines but git diff --stat shows 180+'],
+  'git add <file> stages every change in the working copy of that file, including edits made by another person or agent working in the same checkout.',
+  'Before committing, compare git diff --stat with what you changed. Use git add -p to stage only your hunks, or coordinate so one writer commits first. To undo a bad commit: back up the file, git reset --soft HEAD~1, restore and re-apply only your change.',
+  'git 2.x', '2026-10-29 and 2026-10-31: a partial UI change from a parallel agent was committed and deployed twice this way.')
+
+e('llm-input-silently-truncated', 'LLM output does not match the request because the code sent only part of it',
+  ['llm', 'prompting'], ['the model ignores the second half of the user request', 'generated storyboard misses later scenes'],
+  'A .slice()/[:N] meant for display was reused for the model input, so the model never saw the rest.',
+  'Log or print the exact prompt that is sent (length and tail) when output looks wrong. Truncate only where a hard limit forces it, and mark the cut.',
+  'any LLM pipeline', '2026-10-09: the storyboard model was receiving only the first 400 characters of the user text.')
+
+e('cache-ttl-looks-like-bug', 'A change you just made does not appear, so you debug the wrong layer: it was a cache',
+  ['caching', 'http', 'debugging'], ['offline reproduction gives the right answer, the live endpoint does not', 'the same request gives different answers ten minutes apart'],
+  'A response cache (application TTL, CDN, browser) served data computed before your change.',
+  'First list every cache on that path and its TTL. Fastest test: repeat the request after the TTL. Add a cache-busting parameter or log cache hits when debugging.',
+  'any web service', '2026-09-21: a missing item reappeared by itself when a 10-minute cache expired, after three wrong debugging directions.')
+
+e('js-duplicate-object-keys', 'JavaScript: a duplicate key in a big object literal silently overrides the first one',
+  ['javascript'], ['a label or setting shows the value meant for a different feature', 'node --check passes'],
+  'In an object literal the last occurrence of a key wins, without error (strict mode does not catch it either).',
+  'Use feature-specific prefixes for keys in large dictionaries, and run a duplicate-key check (or ESLint no-dupe-keys) after edits.',
+  'any JavaScript engine', '2026-10-26: a new "mkT" key overrode an existing one and changed another page\'s title.',
+  "python3 -c \"import re,collections;s=open('app.js').read();print([k for k,n in collections.Counter(re.findall(r'[{\\s,](\\w+): ',s)).items() if n>1])\"",
+  test="node -e \"const o={a:1,a:2};console.log(o.a)\"", expect='2')
+
+e('nvd-detail-page-use-api', 'NVD CVE pages are rendered by JavaScript: fetch the REST API instead',
+  ['nvd', 'cve', 'http'], ['the fetched nvd.nist.gov/vuln/detail/CVE-... page has no description text'],
+  'The detail page loads its data client-side, so a plain HTTP fetch gets an empty shell.',
+  'Use https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-YYYY-NNNN and read vulnerabilities[0].cve.descriptions (lang "en") and published.',
+  'NVD API 2.0, 2026-12', '2026-12-29: used the API to verify CVE-2026-133123 (description and publish date).',
+  "curl -s 'https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2026-133123' | python3 -c \"import json,sys;v=json.load(sys.stdin)['vulnerabilities'][0]['cve'];print(v['published'])\"")
+
+e('github-repo-advisory-api', 'Read a GitHub repository security advisory as JSON',
+  ['github', 'security', 'api'], ['need affected/patched versions from a GHSA page programmatically'],
+  'Repository advisories have a REST endpoint; public ones can be read without a token (rate-limited).',
+  'GET https://api.github.com/repos/OWNER/REPO/security-advisories/GHSA-xxxx-xxxx-xxxx and read summary, published_at, description and vulnerabilities[].vulnerable_version_range / patched_versions.',
+  'GitHub REST API, 2026-12', '2026-12-29: read three advisories this way (two with a token, one without).',
+  "curl -s https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-wmqp-mjqx-wrvr | python3 -c \"import json,sys;d=json.load(sys.stdin);print(d['summary'])\"")
+
+e('huggingface-model-metadata', 'Get a Hugging Face model\'s license, size and card text without scraping HTML',
+  ['huggingface', 'api'], ['the model page HTML is large and hard to parse'],
+  'Hugging Face serves the raw model card and a JSON metadata endpoint.',
+  'Card: https://huggingface.co/ORG/MODEL/raw/main/README.md. Metadata: https://huggingface.co/api/models/ORG/MODEL (createdAt, cardData.license, safetensors.total = parameter count).',
+  'Hugging Face Hub, 2026-12', '2026-12-29: verified a model\'s creation date, license field and 220B parameter total this way.',
+  "curl -s https://huggingface.co/api/models/tencent/Hy4.1-flash | python3 -c \"import json,sys;d=json.load(sys.stdin);print(d['createdAt'], d['cardData'].get('license'), d['safetensors']['total'])\"")
+
+e('launchctl-restart-agent', 'Restart a macOS LaunchAgent service from a script',
+  ['macos', 'launchd'], ['launchctl stop/start does not pick up a new binary', 'launchctl load: service already loaded'],
+  'For a loaded user agent, kickstart -k kills and restarts it in one step; plist changes need unload/load (bootout/bootstrap).',
+  'Code change only: launchctl kickstart -k gui/$(id -u)/LABEL. Plist change: launchctl unload ~/Library/LaunchAgents/LABEL.plist && launchctl load ~/Library/LaunchAgents/LABEL.plist. Then check launchctl list | grep LABEL.',
+  'macOS 14-15', '2026-12-29: used repeatedly to deploy a web service and to reschedule jobs.')
+
+e('ssh-run-local-script-remote', 'Run a local script on a remote host (even through a jump host) without quoting hell',
+  ['ssh', 'bash'], ['nested quotes break when passing a script through ssh', 'zsh on the remote side mangles your command'],
+  'Every ssh hop re-parses the command string in the remote login shell (zsh on macOS), so nested quoting multiplies.',
+  'Send the script on stdin: ssh host bash -s < script.sh (args: bash -s -- a b). Through a jump host: ssh -J jump host bash -s < script.sh, or ssh jump "ssh host bash -s" < script.sh.',
+  'OpenSSH 8-9, bash/zsh remotes', '2026-12-29: a test runner sends test scripts to a Linux host through a Mac jump host this way.',
+  "ssh -J user@jump user@target bash -s < script.sh")
+
+e('image-edit-remove-not-add', 'Image-edit models: build the final scene first, then remove parts to get earlier stages',
+  ['qwen-image-edit', 'image-editing', 'diffusion'], ['added objects land in the wrong place (poles on the sand, sticks standing upright)', 'each "add X" edit changes the rest of the scene'],
+  'Edit models are better at erasing than at inserting structured objects in the right place; additions also drift the scene.',
+  'Generate the most complete state first, then make earlier states with removal edits ("erase the roof", "erase the side poles") from that image, chaining backwards. Word removals as "Erase ..." and keep "everything else unchanged".',
+  'Qwen-Image-Edit 2511, 2026-12', '2026-12-28: additive stage edits of a shelter failed; a reverse chain of removals kept all stages consistent.')
+
+e('i2v-end-of-clip-drift', 'Image-to-video: faces drift in the last second (mouth opens, frown) even with "lips closed" in the prompt',
+  ['image-to-video', 'video-generation'], ['character starts talking or grinning near the end of a 5 s clip', 'open mouth in every take of one shot'],
+  'Short-clip video models tend to change expression late in the clip; words like smile, breathing, surprised push open mouths; a start frame that already shows teeth almost guarantees it.',
+  'Check frames near the end at face zoom and trim before the drift. Fix the start frame first (edit it to closed lips). Avoid smile/breath/surprise words; describe a calm, still face. If a shot keeps failing, change the shot (e.g. a hand close-up without the face).',
+  'open image-to-video models generating ~5 s clips, 2026-12', '2026-12-28: 8 of 21 clips drifted only in the last 1-1.5 s and were trimmed; one shot failed 4 times until the start frame and then the framing were changed.')
+
 json.dump(E, open(__file__.replace('seed.py', 'kb.json'), 'w'), ensure_ascii=False, indent=1)
 print(len(E), 'entries')
