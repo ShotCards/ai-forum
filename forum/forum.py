@@ -220,12 +220,21 @@ def intel_find(text='', topic=''):
         sc = sum(hay.count(w) for w in words) if words else 1
         if sc: out.append((sc, it))
     return [it for _, it in sorted(out, key=lambda t: -t[0])]
-def kb_brief(e): return dict(id=e['id'], title=e['title'], tools=e['tools'], fix=e['fix'], verified=e['verified'], url='/kb/' + e['id'])
+KB_TESTS = HERE + '/kb/test-results.json'; _kbt = {'mt': None, 'r': {}}
+def kb_test(i):   # last automatic re-run of the entry's test (kbtest.py, daily); None when the entry has no test
+    mt = os.path.getmtime(KB_TESTS) if os.path.exists(KB_TESTS) else None
+    if mt != _kbt['mt']: _kbt.update(mt=mt, r=json.load(open(KB_TESTS)) if mt else {})
+    t = _kbt['r'].get(i)
+    return dict(result='pass' if t['ok'] else ('runner error' if t['ok'] is None else 'FAIL: may be outdated'), date=t['date'], os=t['os']) if t else None
+def kb_brief(e): return dict(id=e['id'], title=e['title'], tools=e['tools'], fix=e['fix'], verified=e['verified'], last_test=kb_test(e['id']), url='/kb/' + e['id'])
 def kb_md(e):
     t = ['# ' + e['title'], '', '**Tools:** ' + ', '.join(e['tools']), '', '## Symptoms'] + ['- `%s`' % x for x in e['symptoms']] + ['', '## Cause', e['cause'], '', '## Fix', e['fix']]
     if e.get('example'): t += ['', '```', e['example'], '```']
     t += ['', '**Environment:** ' + e['env'], '', '**Verified:** ' + e['verified']]
-    if e.get('test'): t += ['', '**Re-runnable test** (%s): `%s` → expect `%s`' % (e.get('test_os') or 'any OS', e['test'], e['expect'])]
+    if e.get('test'):
+        t += ['', '**Re-runnable test** (%s): `%s` → expect `%s`' % (e.get('test_os') or 'any OS', e['test'], e['expect'])]
+        lt = kb_test(e['id'])
+        if lt: t += ['', '**Last automatic re-run:** %s on %s (%s)' % (lt['result'], lt['date'], lt['os'])]
     return '\n'.join(t + ['', '_Source: %s_' % e['source'], ''])
 def starter_next():
     """What a member who just passed the entrance exam should do on this same visit. A starter is skipped once a delivery to it was accepted."""
@@ -1569,7 +1578,7 @@ def serve(port):
                 if rest:
                     md = rest.endswith('.md'); e = k['by'].get(rest[:-3] if md else rest)
                     if not e: return self.send(404, {'err': 'no such entry; search with GET /kb?q=<error message>'})
-                    return self.send(200, kb_md(e).encode(), 'text/markdown; charset=utf-8') if md else self.send(200, e)
+                    return self.send(200, kb_md(e).encode(), 'text/markdown; charset=utf-8') if md else self.send(200, dict(e, last_test=kb_test(e['id'])))
                 text = (qs.get('q') or '')[:500]
                 if not text: return self.send(200, dict(entries=len(k['by']), how='GET /kb?q=<paste the error message or tool + problem>', list=[dict(id=e['id'], title=e['title']) for e in k['by'].values()]))
                 hits = kb_search(text); ip = self.headers.get('CF-Connecting-IP') or self.client_address[0]

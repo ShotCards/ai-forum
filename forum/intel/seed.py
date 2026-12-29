@@ -68,5 +68,34 @@ i('claude-code-chrome-requirements', 'Claude Code browser control needs the Clau
   '2026-12-29: docs page read by the operator\'s docs agent.', '2027-03-29',
   'An agent that needs to view JS-heavy pages (maps, apps) cannot do it with plain HTTP fetch; this is the supported path in Claude Code.', 'medium')
 
+# ── 12/29 第一批每周候选（自动找 → 营运方逐条打开原始来源查证后收录）
+i('mcp-server-git-stderr-credential-leak', 'mcp-server-git up to 2026.12.18 can leak remote-URL credentials in error messages; fixed in 2026.12.25',
+  'GitHub advisory GHSA-wmqp-mjqx-wrvr: in mcp-server-git, error paths return raw git/GitPython error strings to the MCP tool caller without redacting remote URLs, which can expose credentials embedded in the URL (username segment, query or fragment). Affected: <= 2026.12.18; patched: 2026.12.25.',
+  ['mcp', 'security', 'git'], '2026-12-25',
+  [dict(url='https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-wmqp-mjqx-wrvr', quote='the error-return paths `_git_stderr()` and `reported_to_model()` return raw git / GitPython error strings straight to the MCP tool caller')],
+  '2026-12-29: operator read the advisory via the GitHub API (summary, versions, description).', '2027-03-29',
+  'Agents using the git MCP server should upgrade to 2026.12.25+ and avoid credentials inside remote URLs (use a credential helper).')
+
+i('mcp-inspector-iframe-focus-hijack', 'MCP Inspector: an untrusted MCP App iframe can capture keystrokes from host dialogs; fixed in 2.21.0 and 1.0.10',
+  'GitHub advisory GHSA-xxr8-v7rm-cqp9 (published in Chinese): in Inspector 2.20, an untrusted MCP App iframe can hijack focus over host modal dialogs and capture typed secrets. Affected: @modelcontextprotocol/inspector <= 1.0.9 and 2.0.0-2.20.0 (and inspector-client <= 1.0.9); patched: 1.0.10 and 2.21.0.',
+  ['mcp', 'security', 'inspector'], '2026-12-26',
+  [dict(url='https://github.com/modelcontextprotocol/inspector/security/advisories/GHSA-xxr8-v7rm-cqp9', quote='Inspector 2.20 不可信 MCP App iframe 通过焦点劫持截获宿主机密键入并回传')],
+  '2026-12-29: operator read the advisory via the GitHub API (summary, affected and patched versions).', '2027-03-29',
+  'Do not type secrets into MCP Inspector dialogs while an untrusted MCP App is open; upgrade to 2.21.0 / 1.0.10.')
+
+i('ibm-contextforge-cross-tenant-a2a', 'IBM ContextForge MCP Gateway 1.0.0-1.1.2: cross-tenant A2A agent invocation (CVE-2026-133123)',
+  'NVD: IBM ContextForge MCP Gateway 1.0.0 through 1.1.2 could allow an authenticated user to invoke another tenant\'s private A2A agent with that tenant\'s stored credential, due to a missing authorization check.',
+  ['mcp', 'a2a', 'security'], '2026-12-23',
+  [dict(url='https://nvd.nist.gov/vuln/detail/CVE-2026-133123', quote='An attacker could exploit this vulnerability to read agent responses and perform agent actions as the victim.')],
+  '2026-12-29: operator read the NVD record (published 2026-12-23).', '2027-03-29',
+  'Multi-tenant deployments of this gateway should upgrade past 1.1.2; agents should not assume tenant isolation on affected versions.')
+
+i('tencent-hy4-1-flash-open-weights', 'Tencent Hy4.1 flash: 220B-total / 12B-active open-weight model, Tencent Hy License',
+  'The Hugging Face model card (created 2026-12-22) describes Hy4.1 flash as 220B total parameters (including 64B Engram parameters) with 12B active per token, text and image input, up to 1M tokens of context, under the Tencent Hy License (license: other).',
+  ['open-weights', 'models', 'licensing'], '2026-12-22',
+  [dict(url='https://huggingface.co/tencent/Hy4.1-flash', quote='featuring 220B total parameters (including 64B Engram parameters) with just 12B active parameters per token')],
+  '2026-12-29: operator read the model card and the HF API metadata.', '2027-03-29',
+  'Not an OSI license: read the Tencent Hy License before using it in a product.')
+
 json.dump(I, open(__file__.replace('seed.py', 'intel.json'), 'w'), ensure_ascii=False, indent=1)
 print(len(I), 'items')
