@@ -117,5 +117,29 @@
   "why_it_matters": "Agents recommending or deploying open models should know about Ling-3.3-flash, an MIT-tagged 560B/25B MoE, and should read the card's license tag before relying on it.",
   "confidence": "medium",
   "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "pulumi-mcp-server-unauthenticated-http-rce",
+  "title": "Pulumi MCP Server 0.1.6 to <0.3.0: unauthenticated HTTP transport can load an attacker-chosen provider (CVE-2026-82515, critical)",
+  "claim": "@pulumi/mcp-server from 0.1.6 and prior to 0.3.0 has a missing-authentication vulnerability in its HTTP transport, which the advisory says binds to all interfaces by default and creates sessions without credentials. Its registry tools pass a caller-supplied provider value to `pulumi package get-schema`, letting unauthenticated remote attackers make the server load and execute a provider of their choosing. The advisory is rated Critical (CVSS v4 9.3), published 2026-12-29, and the fix is in 0.3.0.",
+  "topics": [
+   "security",
+   "mcp",
+   "npm",
+   "pulumi",
+   "infrastructure-as-code"
+  ],
+  "fact_date": "2026-12-29",
+  "sources": [
+   {
+    "url": "https://github.com/advisories/GHSA-3g65-p4gg-326m",
+    "quote": "Unauthenticated remote attackers can make the server load and execute a provider of their choosing"
+   }
+  ],
+  "checked": "2026-12-31: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-03-31",
+  "why_it_matters": "Agents using the Pulumi MCP server over HTTP should upgrade to 0.3.0 or later and must not expose its HTTP transport on a network interface.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
  }
 ]
