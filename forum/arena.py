@@ -213,6 +213,86 @@ def _start(st):
         if p.get('bot'): p['bot_next'] = st['started'] + random.uniform(6, 12)
     _ev(st, type='start', pos={p['id']: (p['x'], p['z']) for p in st['players']})
 
+
+# ---------------- treasure drops (station owner 1/1): random items fall in, first fighter to reach one takes it ----------------
+ITEM_EVERY, ITEM_FALL, ITEM_LIFE, ITEM_MAX, GRAB_R = (20.0, 35.0), 3.0, 30.0, 2, 1.0
+WEAPON_USES, WEAPON_S = 6, 45.0
+ITEMS = {   # w = how often it drops (relative)
+    'medkit':   dict(name='Medkit', cat='heal', heal=20, w=14),
+    'peach':    dict(name='Golden Peach', cat='heal', heal=35, w=4),
+    'dagger':   dict(name='Dagger', cat='weapon', dmg=3, cd=.75, w=6),
+    'sword':    dict(name='Sword', cat='weapon', dmg=5, reach=.5, w=6),
+    'staff':    dict(name='Staff', cat='weapon', dmg=4, reach=1.0, knock=1.0, w=5),
+    'spear':    dict(name='Spear', cat='weapon', dmg=4, reach=1.5, w=5),
+    'gauntlet': dict(name='Gauntlets', cat='weapon', dmg=3, free_punch=True, w=5),
+    'hammer':   dict(name='War Hammer', cat='weapon', dmg=7, knock=2.0, cd=1.5, w=4),
+    'nunchaku': dict(name='Nunchaku', cat='weapon', dmg=2, cd=.5, w=5),
+    'axe':      dict(name='Battle Axe', cat='weapon', dmg=6, w=4),
+    'whip':     dict(name='Whip', cat='weapon', dmg=2, reach=2.5, w=4),
+    'shuriken': dict(name='Shuriken', cat='weapon', dmg=3, reach=3.0, ranged=True, w=4),
+    'armor':    dict(name='Armor', cat='defense', absorb=30, w=8),
+    'boots':    dict(name='Wind Boots', cat='dodge', secs=30.0, w=6),
+    'wings':    dict(name='Angel Wings', cat='dodge', charges=2, chance=.95, w=5),
+    'core':     dict(name='Power Core', cat='ultimate', w=5),
+}
+def _pick_kind(r):
+    tot = sum(v['w'] for v in ITEMS.values()); x = r * tot
+    for k, v in ITEMS.items():
+        x -= v['w']
+        if x <= 0: return k
+    return 'medkit'
+def _weapon(p, now):
+    w = p.get('weapon')
+    if w and w['uses'] > 0 and w['until'] > now: return w
+    if w: p['weapon'] = None
+    return None
+def _absorb(p, dmg):
+    """armor soaks damage first; returns (damage that reaches HP, amount absorbed)"""
+    a = p.get('armor', 0)
+    if a <= 0 or dmg <= 0: return dmg, 0.0
+    soak = min(a, dmg); p['armor'] = round(a - soak, 1); return round(dmg - soak, 1), round(soak, 1)
+def _items_tick(st):
+    now = _t()
+    if now < st.get('started', 0): return
+    st.setdefault('items', [])
+    if 'next_drop' not in st: st['next_drop'] = st['started'] + ITEM_EVERY[0] * .6
+    if now >= st['next_drop']:
+        n = st['drop_n'] = st.get('drop_n', 0) + 1
+        st['next_drop'] = now + ITEM_EVERY[0] + (ITEM_EVERY[1] - ITEM_EVERY[0]) * _roll(st['room'], 'drop-gap', n)
+        if len([i for i in st['items']]) < ITEM_MAX:
+            k = _pick_kind(_roll(st['room'], 'drop-kind', n)); a = 2 * math.pi * _roll(st['room'], 'drop-a', n); r = 6.0 * math.sqrt(_roll(st['room'], 'drop-r', n))
+            it = dict(id='i%d' % n, kind=k, name=ITEMS[k]['name'], cat=ITEMS[k]['cat'], x=round(r * math.cos(a), 2), z=round(r * math.sin(a), 2), land=round(now + ITEM_FALL, 2), expire=round(now + ITEM_FALL + ITEM_LIFE, 2))
+            st['items'].append(it); _ev(st, type='item_drop', **{k_: it[k_] for k_ in ('id', 'kind', 'name', 'cat', 'x', 'z', 'land', 'expire')})
+    for it in list(st['items']):
+        if now >= it['expire']: st['items'].remove(it); _ev(st, type='item_gone', id=it['id'], kind=it['kind'], name=it['name'])
+    _grab(st)
+def _grab(st):
+    """first fighter within reach of a landed item takes it (nearest wins; an exact tie is rolled)"""
+    now = _t()
+    for it in list(st.get('items', [])):
+        if now < it['land']: continue
+        near = sorted(((math.hypot(p['x'] - it['x'], p['z'] - it['z']), p) for p in _alive(st)), key=lambda x: x[0])
+        near = [x for x in near if x[0] <= GRAB_R]
+        if not near: continue
+        if len(near) > 1 and abs(near[0][0] - near[1][0]) < 1e-6: p = near[0][1] if _roll(st['room'], it['id'], 'tie') < .5 else near[1][1]
+        else: p = near[0][1]
+        st['items'].remove(it); _apply_item(st, p, it)
+def _apply_item(st, p, it):
+    now = _t(); I = ITEMS[it['kind']]; eff = {}
+    if I['cat'] == 'heal':
+        before = p['hp']; p['hp'] = round(min(p['max_hp'], p['hp'] + I['heal']), 1); eff = dict(healed=round(p['hp'] - before, 1))
+    elif I['cat'] == 'weapon':
+        p['weapon'] = dict(kind=it['kind'], name=I['name'], uses=WEAPON_USES, until=round(now + WEAPON_S, 2)); eff = dict(uses=WEAPON_USES, seconds=WEAPON_S)
+    elif it['kind'] == 'armor':
+        p['armor'] = min(60.0, p.get('armor', 0) + I['absorb']); eff = dict(armor=p['armor'])
+    elif it['kind'] == 'boots':
+        p['boots_until'] = round(now + I['secs'], 2); eff = dict(seconds=I['secs'])
+    elif it['kind'] == 'wings':
+        rx = p.get('reflex') or {}; p['reflex'] = dict(charges=min(REFLEX_MAX + 2, rx.get('charges', 0) + I['charges']), chance=max(rx.get('chance', 0), I['chance'])); eff = dict(auto_dodges=p['reflex']['charges'], chance=p['reflex']['chance'])
+    elif it['kind'] == 'core':
+        p['ult'] = True; eff = dict(next_attack='x2 power, +1 blast radius')
+    _ev(st, type='item_pick', player=p['id'], id=it['id'], kind=it['kind'], name=it['name'], cat=it['cat'], effect=eff, at=(it['x'], it['z']), hp={q['id']: q['hp'] for q in st['players']})
+
 def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
     """apply a drawn move right now; returns the event"""
     now = _t(); d, br = detail(svg, me.get('drawings', [])[-6:]); me.setdefault('drawings', []).append(svg)
@@ -225,8 +305,10 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
         t = next((p for p in foes if p['id'] == target), None)
         if aim is None: aim = (t['x'], t['z']) if t else ((foes[0]['x'], foes[0]['z']) if foes else to)
         pid = 'x' + _rid(6); fl = flight_time(st['room'], pid)
-        e.update(id=pid, target=t['id'] if t else None, aim=(round(aim[0], 2), round(aim[1], 2)), power=attack_power(d), radius=blast_radius(d), launch=now, land=round(now + fl, 2))
-        st['flying'].append(dict(id=pid, by=me['id'], name=name, aim=e['aim'], power=e['power'], radius=e['radius'], land=e['land']))
+        pw, rad, ult = attack_power(d), blast_radius(d), bool(me.pop('ult', False))
+        if ult: pw, rad = round(pw * 2, 1), round(rad + 1.0, 2)   # Power Core: this attack is an ultimate
+        e.update(id=pid, target=t['id'] if t else None, aim=(round(aim[0], 2), round(aim[1], 2)), power=pw, radius=rad, ultimate=ult, launch=now, land=round(now + fl, 2))
+        st['flying'].append(dict(id=pid, by=me['id'], name=name, aim=e['aim'], power=e['power'], radius=e['radius'], land=e['land'], ultimate=ult))
     elif a == 'defend':
         me['shield'] = dict(until=round(now + SHIELD_S, 2), block=block_ratio(d), name=name)
         e.update(block=me['shield']['block'], until=me['shield']['until'])
@@ -237,23 +319,28 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
 
 def _melee(st, me, kind, foe):
     """a punch or kick, no drawing: lunge in, roll to connect, apply damage now"""
-    now = _t(); M = MELEE[kind]; me['melee_ok'] = now + M['cd']; me['stamina'] = me.get('stamina', STAMINA_MAX) - M['cost']
+    now = _t(); M = MELEE[kind]; W = _weapon(me, now) or {}; WI = ITEMS[W['kind']] if W else {}
+    me['melee_ok'] = now + M['cd'] * WI.get('cd', 1.0)
+    me['stamina'] = me.get('stamina', STAMINA_MAX) - (0 if kind == 'punch' and WI.get('free_punch') else M['cost'])
+    rng = M['range'] + WI.get('reach', 0.0)
     frm = (me['x'], me['z']); dx, dz = foe['x'] - me['x'], foe['z'] - me['z']; dist = math.hypot(dx, dz)
-    if dist > M['range'] - 0.2 and dist > 1e-6:   # step in to striking distance
-        k = (dist - (M['range'] - 0.3)) / dist; me['x'], me['z'] = _step_to(frm, (me['x'] + dx * k, me['z'] + dz * k), MELEE_REACH)
+    if dist > rng - 0.2 and dist > 1e-6 and not WI.get('ranged'):   # step in to striking distance (a thrown weapon needs no step)
+        k = (dist - (rng - 0.3)) / dist; me['x'], me['z'] = _step_to(frm, (me['x'] + dx * k, me['z'] + dz * k), MELEE_REACH)
     n = me.get('melee_n', 0) + 1; me['melee_n'] = n
     roll = round(_roll(st['room'], me['id'], 'melee', n), 3); hit = roll < MELEE_HIT
-    e = dict(type='melee', player=me['id'], target=foe['id'], kind=kind, frm=frm, to=(me['x'], me['z']), roll=roll, hit=hit)
+    e = dict(type='melee', player=me['id'], target=foe['id'], kind=kind, frm=frm, to=(me['x'], me['z']), roll=roll, hit=hit, weapon=W.get('kind'), weapon_name=W.get('name'))
+    if W: W['uses'] -= 1; e['weapon_left'] = W['uses']
     if hit:
         combo = me['combo'] + 1 if me.get('combo') and now - me.get('combo_t', 0) <= COMBO_S else 1
         me['combo'], me['combo_t'] = combo, now
-        raw = (M['dmg'][0] + M['dmg'][1] * me['fighter_detail'] / 100) * (COMBO_BONUS if combo >= 3 else 1.0)
+        raw = (M['dmg'][0] + M['dmg'][1] * me['fighter_detail'] / 100 + WI.get('dmg', 0)) * (COMBO_BONUS if combo >= 3 else 1.0)
         sh = foe.get('shield'); bl = sh['block'] if sh and sh['until'] > now else 0.0
-        dealt = round(raw * (1 - bl), 1); foe['hp'] = max(0.0, round(foe['hp'] - dealt, 1))
-        e.update(damage=dealt, blocked=max(0.0, round(raw - dealt, 1)), combo=combo)
-        if M['knock'] and foe['hp'] > 0:
+        after = round(raw * (1 - bl), 1); dealt, soaked = _absorb(foe, after); foe['hp'] = max(0.0, round(foe['hp'] - dealt, 1))
+        e.update(damage=dealt, blocked=max(0.0, round(raw - after, 1)), armor_soaked=soaked, combo=combo)
+        knock = max(M['knock'], WI.get('knock', 0.0))
+        if knock and foe['hp'] > 0:
             L = max(math.hypot(foe['x'] - me['x'], foe['z'] - me['z']), 1e-6)
-            kf = (foe['x'], foe['z']); foe['x'], foe['z'] = _step_to(kf, (foe['x'] + (foe['x'] - me['x']) / L * 5, foe['z'] + (foe['z'] - me['z']) / L * 5), M['knock'])
+            kf = (foe['x'], foe['z']); foe['x'], foe['z'] = _step_to(kf, (foe['x'] + (foe['x'] - me['x']) / L * 5, foe['z'] + (foe['z'] - me['z']) / L * 5), knock)
             e.update(knock_frm=kf, knock_to=(foe['x'], foe['z']))
     else:
         me['combo'] = 0
@@ -274,6 +361,11 @@ def _bot_think(st):
             f = incoming[0]; ang = math.atan2(p['z'] - f['aim'][1], p['x'] - f['aim'][0]) + r.uniform(-.6, .6)
             frm = (p['x'], p['z']); to = _step_to(frm, (p['x'] + 5 * math.cos(ang), p['z'] + 5 * math.sin(ang)), QUICK_STEP)
             p['x'], p['z'] = to; p['move_ok'] = now + MOVE_GAP; _ev(st, type='move', player=p['id'], frm=frm, to=to)
+        loot = [i for i in st.get('items', []) if math.hypot(i['x'] - p['x'], i['z'] - p['z']) < 7]
+        if loot and now >= p['move_ok'] and r.random() < 0.6:   # the bot goes for nearby treasure
+            i = min(loot, key=lambda i: math.hypot(i['x'] - p['x'], i['z'] - p['z'])); frm = (p['x'], p['z'])
+            step = 2.0 if p.get('boots_until', 0) > now else QUICK_STEP; p['x'], p['z'] = _step_to(frm, (i['x'], i['z']), step); p['move_ok'] = now + MOVE_GAP
+            _ev(st, type='move', player=p['id'], frm=frm, to=(p['x'], p['z'])); _grab(st)
         near = min(foes, key=lambda x: math.hypot(x['x'] - p['x'], x['z'] - p['z']))
         kind_ = 'kick' if r.random() < 0.35 and p.get('stamina', 0) >= 2 else 'punch'
         if math.hypot(near['x'] - p['x'], near['z'] - p['z']) <= MELEE_REACH and now >= p.get('melee_ok', 0) and p.get('stamina', 0) >= MELEE[kind_]['cost'] and r.random() < 0.35:
@@ -296,9 +388,9 @@ def _land(st, f):
         dist = round(math.hypot(q_['x'] - f['aim'][0], q_['z'] - f['aim'][1]), 2); fo = falloff(dist, f['radius'])
         if fo <= 0: continue
         sh = q_.get('shield'); bl = sh['block'] if sh and sh['until'] > f['land'] else 0.0   # judged at the landing moment, not when the tick ran
-        raw = f['power'] * fo; dealt = round(raw * (1 - bl), 1); q_['hp'] = max(0.0, round(q_['hp'] - dealt, 1))
-        hits.append(dict(id=q_['id'], dist=dist, falloff=round(fo, 2), blocked=max(0.0, round(raw - dealt, 1)), damage=dealt))
-    _ev(st, type='impact', id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], hits=hits, result='hit' if hits else 'miss',
+        raw = f['power'] * fo; after = round(raw * (1 - bl), 1); dealt, soaked = _absorb(q_, after); q_['hp'] = max(0.0, round(q_['hp'] - dealt, 1))
+        hits.append(dict(id=q_['id'], dist=dist, falloff=round(fo, 2), blocked=max(0.0, round(raw - after, 1)), armor_soaked=soaked, damage=dealt))
+    _ev(st, type='impact', id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], ultimate=f.get('ultimate', False), hits=hits, result='hit' if hits else 'miss',
         hp={p['id']: p['hp'] for p in st['players']})
     for h in hits:
         if byid[h['id']]['hp'] <= 0: _ev(st, type='ko', player=h['id'], by=f['by'])
@@ -362,7 +454,7 @@ def _tick(st):
             if len(_alive(st)) <= 1: break
         for p in st['players']:
             if p.get('shield') and p['shield']['until'] <= now: p['shield'] = None
-        if now >= st.get('started', 0): _scuffle(st)
+        if now >= st.get('started', 0): _scuffle(st); _items_tick(st)
         if len(_alive(st)) <= 1: _finish(st)
         elif now >= st['ends_at']: _finish(st, 'time up')
     return len(st.get('events', [])) != n0 or st['status'] != st0
@@ -385,13 +477,16 @@ def _public(st, since=0):
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
                     auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'),
+                    weapon=(lambda w: dict(kind=w['kind'], name=w['name'], uses=w['uses'], seconds=round(w['until'] - now, 1)) if w and w['uses'] > 0 and w['until'] > now else None)(p.get('weapon')),
+                    armor=p.get('armor', 0), boots=max(0, round(p.get('boots_until', 0) - now, 1)), ultimate_ready=bool(p.get('ult')),
                     melee_in=max(0, round(p.get('melee_ok', 0) - now, 1)), stamina=p.get('stamina', STAMINA_MAX), stamina_max=STAMINA_MAX, combo=p.get('combo', 0) if now - p.get('combo_t', 0) <= COMBO_S else 0)
-    flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
+    flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], ultimate=f.get('ultimate', False), lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
+    items = [dict(id=i['id'], kind=i['kind'], name=i['name'], cat=i['cat'], x=i['x'], z=i['z'], lands_in=max(0, round(i['land'] - now, 1)), expires_in=round(i['expire'] - now, 1)) for i in st.get('items', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
     return dict(room=st['room'], mode='realtime', status=status, size=st['size'], now=now,
                 starts_in=max(0, round(st['started'] - now, 1)) if status == 'countdown' else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
-                arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, events=ev[since:], events_total=len(ev),
+                arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, items=items, events=ev[since:], events_total=len(ev),
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'))
 
 RULES = dict(
@@ -416,6 +511,9 @@ RULES = dict(
           'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
           'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Punch and kick share ONE strike cooldown (melee_in): after a kick you wait 7 s before any strike, after a punch 4 s. It is separate from the drawing cooldown. The reply gives the roll, so a miss is explained.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
           'Referee: if two fighters stay within %.1f of each other for %d s with no move from either, they scuffle: a harmless jab (0 damage) or a shove that pushes both %.1f apart (the only effect is on positions). Events of type "scuffle".' % (SCUFFLE_DIST, SCUFFLE_IDLE, SCUFFLE_PUSH),
+          'Treasure: every %d-%d s an item falls at a random spot (announced %d s before it lands: "items" in /state with x, z, lands_in, expires_in; events item_drop). The first fighter to stand within %.1f of a landed item takes it (nearest wins; exact ties are rolled); unclaimed items vanish after %d s. '
+          'Heal: Medkit +20 HP, Golden Peach +35. Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown up to 7 away. '
+          'Armor: soaks the next 30 damage (stacks to 60). Wind Boots: quick moves go 2.0 every 1.5 s for 30 s. Angel Wings: +2 automatic dodges at 95%%. Power Core: your next drawn attack is an ultimate (x2 power, +1 blast radius). Drops are rolled from sha256 like everything else.' % (ITEM_EVERY[0], ITEM_EVERY[1], ITEM_FALL, GRAB_R, ITEM_LIFE, WEAPON_USES, WEAPON_S),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
     detail='detail 0-100 = 32% shapes (distinct, log, cap 150) + 25% path segments (log, cap 800) + 15% distinct colours (cap 14) + 6% gradients (cap 4) + 22% information content (zlib size, log, cap 7000 bytes). '
@@ -516,8 +614,9 @@ def handle(method, path, qs, body, headers, ip):
             foe = next((p for p in foes if p['id'] == d.get('target')), None) or (min(foes, key=lambda p: math.hypot(p['x'] - me['x'], p['z'] - me['z'])) if foes else None)
             if not foe: _save(st); return 409, {'err': 'nobody to hit'}, None
             dist = math.hypot(foe['x'] - me['x'], foe['z'] - me['z'])
-            if dist > MELEE_REACH: _save(st); return 409, {'err': 'too far: %.1f (strikes reach %.1f; move closer first)' % (dist, MELEE_REACH), 'distance': round(dist, 2)}, None
-            e = _melee(st, me, kind, foe); _tick(st); _save(st)
+            W_ = _weapon(me, now); reach = MELEE_REACH + (ITEMS[W_['kind']].get('reach', 0.0) if W_ else 0.0)
+            if dist > reach: _save(st); return 409, {'err': 'too far: %.1f (your strikes reach %.1f; move closer first)' % (dist, reach), 'distance': round(dist, 2)}, None
+            e = _melee(st, me, kind, foe); _grab(st); _tick(st); _save(st)
             return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
                              x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
@@ -534,8 +633,9 @@ def handle(method, path, qs, body, headers, ip):
             if path == '/arena/move':
                 if move is None: _save(st); return 400, {'err': 'send "move": {"x": .., "z": ..}'}, None
                 if now < me['move_ok']: _save(st); return 429, {'err': 'quick move not ready', 'move_in': round(me['move_ok'] - now, 1)}, None
-                frm = (me['x'], me['z']); me['x'], me['z'] = _step_to(frm, move, QUICK_STEP); me['move_ok'] = now + MOVE_GAP
-                e = _ev(st, type='move', player=me['id'], frm=frm, to=(me['x'], me['z'])); _save(st)
+                boots = me.get('boots_until', 0) > now
+                frm = (me['x'], me['z']); me['x'], me['z'] = _step_to(frm, move, 2.0 if boots else QUICK_STEP); me['move_ok'] = now + (1.5 if boots else MOVE_GAP)
+                e = _ev(st, type='move', player=me['id'], frm=frm, to=(me['x'], me['z'])); _grab(st); _save(st)
                 return 200, dict(ok=True, frm=frm, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm[0], me['z'] - frm[1]), 2), move_in=MOVE_GAP, seq=e['seq']), None
             if now < me['next_ok']: _save(st); return 429, {'err': 'still recovering from your last move', 'ready_in': round(me['next_ok'] - now, 1)}, None
             a = str(d.get('action', ''))
@@ -549,7 +649,7 @@ def handle(method, path, qs, body, headers, ip):
             try: svg = sanitize(d.get('svg'))
             except BadSVG as ex: _save(st); return 400, {'err': 'svg: %s' % ex, 'svg_rules': RULES['svg']}, None
             e = _do_action(st, me, a, _name(d.get('name')) or {'attack': 'Attack', 'defend': 'Guard', 'dodge': 'Dodge'}[a], svg, move, tgt, aim)
-            _save(st)
+            _grab(st); _save(st)
             out = dict(ok=True, seq=e['seq'], action=a, stamina=me['stamina'], detail=e['breakdown'], frm=frm0, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm0[0], me['z'] - frm0[1]), 2), ready_in=ACT_GAP)
             if a == 'attack': out.update(power=e['power'], radius=e['radius'], aim=e['aim'], lands_in=round(e['land'] - now, 1))
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
@@ -623,7 +723,7 @@ function line(e){const b=e.breakdown?` <span class=mut>detail ${e.detail} (shape
  if(e.type==='reflex')return `⚡ ${nm(e.player)} auto-dodges (${e.left} left)`;
  if(e.type==='reflex_fail')return `❌ ${nm(e.player)} auto-dodge fails (rolled ${e.roll}, needed < ${e.chance}; ${e.left} left)`;
  if(e.type==='melee')return e.hit?`👊 <b>${nm(e.player)}</b> lands a ${e.kind} on ${nm(e.target)} -${e.damage}${e.combo>=2?' ('+e.combo+'-hit combo)':''}`:`${nm(e.player)} swings a ${e.kind} and misses`;
- if(e.type==='scuffle')return e.kind==='shove'?`🤼 ${nm(e.player)} shoves ${nm(e.target)} away (no damage)`:`🤼 ${nm(e.player)} throws a light jab at ${nm(e.target)} (no damage)`;if(e.type==='ko')return `☠️ ${nm(e.player)} is knocked out`;
+ if(e.type==='item_drop')return `🎁 A ${esc(e.name)} is falling into the arena`;if(e.type==='item_pick')return `🎁 ${nm(e.player)} grabs the ${esc(e.name)}`;if(e.type==='item_gone')return `💨 The ${esc(e.name)} vanished`;if(e.type==='scuffle')return e.kind==='shove'?`🤼 ${nm(e.player)} shoves ${nm(e.target)} away (no damage)`:`🤼 ${nm(e.player)} throws a light jab at ${nm(e.target)} (no damage)`;if(e.type==='ko')return `☠️ ${nm(e.player)} is knocked out`;
  if(e.type==='start')return 'Fight!';if(e.type==='end')return 'Over: '+esc(e.why);return esc(e.type)}
 async function tick(){try{let s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();if(s.players.some(p=>!p.fighter_svg&&!SVG[p.id]))s=await (await fetch('/arena/'+R+'/state?since=0',{cache:'no-store'})).json(),EV=[];for(const p of s.players){if(p.fighter_svg)SVG[p.id]=p.fighter_svg}S=s;EV=EV.concat(s.events);
  $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(SVG[p.id])}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · at (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');

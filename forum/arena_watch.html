@@ -21,6 +21,7 @@ a.pill:hover{border-color:var(--cy)}
 .tag .st{font-size:11px;color:var(--mut)}
 .tag.out{opacity:.5}
 .num{position:fixed;transform:translate(-50%,-50%);font-weight:900;font-size:40px;color:#ff5d5d;text-shadow:0 3px 0 #000,0 0 18px #ff2d2d;pointer-events:none;animation:up 1.5s ease-out forwards;white-space:nowrap}
+.num.heal{font-size:30px;color:#4dff88;text-shadow:0 2px 0 #000,0 0 14px #1fbf6a}
 .num.blk{font-size:22px;color:var(--cy);text-shadow:0 2px 0 #000,0 0 14px var(--cy)}
 @keyframes up{0%{opacity:0;transform:translate(-50%,-30%) scale(.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}100%{opacity:0;transform:translate(-50%,-160%) scale(1)}}
 .callout{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-weight:900;font-size:26px;letter-spacing:1px;text-align:center;pointer-events:none;text-shadow:0 0 16px #ff4fd8,0 2px 0 #000;opacity:0;transition:opacity .25s;white-space:nowrap}
@@ -356,7 +357,7 @@ async function makeRealFighter(p, i) {
   for (const [k, n] of Object.entries(CLIP)) { const c = REAL.clips[n]; if (!c) continue; const a = mixer.clipAction(c); A[k] = a;
     if (LOOPS.includes(k)) { a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); } else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = k === 'death'; } }
   const tag = document.createElement('div'); tag.className = 'tag';
-  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · fighter detail ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div>`;
+  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · fighter detail ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div><div class=st it></div>`;
   $('tags').appendChild(tag);
   const f = {id: p.id, p, g, rig, model, mixer, A, real: true, bones: {thighR: bone('thigh_r'), calfR: bone('calf_r'), spine: bone('spine_01')}, mats, ring, col, tag, tex,
              at: at.clone(), base: at.clone(), prev: at.clone(), vel: new THREE.Vector3(), speed: 6, hp: p.max_hp, max: p.max_hp, ko: false, phase: Math.random() * 6,
@@ -442,7 +443,7 @@ async function makeBlockyFighter(p, i) {
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = .03; g.add(shadow);
   scene.add(g);
   const tag = document.createElement('div'); tag.className = 'tag';
-  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · fighter detail ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div>`;
+  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · fighter detail ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div><div class=st it></div>`;
   $('tags').appendChild(tag);
   const f = {id: p.id, p, g, rig, hips, torso, neck, capeP, arms, legs, mats, ring, col, tag, tex, at: at.clone(), base: at.clone(), prev: at.clone(), speed: 6, hp: p.max_hp, max: p.max_hp, ko: false,
              phase: Math.random() * 6, run: 0, yaw: 0, atk: -1, hitX: 0, hitV: 0, vel: new THREE.Vector3(), pose: {}, koT: 0, headYaw: 0, capeA: 0, capeV: 0, lunge: 0, lungeDir: new THREE.Vector3(), shake: 0, fall: 0, shield: null, ghostT: 0};
@@ -524,6 +525,7 @@ async function launch(e, fx) {
   edge.rotation.x = -Math.PI / 2; edge.position.set(e.aim[0], .06, e.aim[1]);
   scene.add(spr, warn, edge); P.set(e.id, {e, spr, warn, edge, from, to, mid});
   if (fx && a && a.real) playOnce(a, (a.castN = (a.castN || 0) + 1) % 2 ? 'cast' : 'throw', {speed: 1.2});
+  if (fx && e.ultimate) { mega('ULTIMATE!', 1.6); screenFlash(.35); sfx.roar(1); crowdHype(1); cast(`ULTIMATE from ${a ? a.p.name : '?'}! "${e.name}" at double power!`, 3600, true); }
   if (fx && a) { a.atk = 0; a.lungeDir.copy(to).sub(from).setY(0).normalize(); callout(`${a.p.name}: "${e.name}"`); flash(from, glowTex, 2.5); }
 }
 function land(e, fx) {
@@ -531,7 +533,7 @@ function land(e, fx) {
   for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f) setHP(f, hp); }
   if (!fx) return;
   const at = V(e.aim[0], e.aim[1]).setY(.9);
-  flash(at, glowTex, 3 + e.radius * 1.5); spawnBurst(at, glowTex, RM ? 8 : 30, 3, .9); shock(e.aim[0], e.aim[1], e.radius, e.hits.length ? 0xff7b22 : 0x888899);
+  flash(at, glowTex, (3 + e.radius * 1.5) * (e.ultimate ? 1.8 : 1)); spawnBurst(at, glowTex, RM ? 8 : (e.ultimate ? 70 : 30), e.ultimate ? 5 : 3, e.ultimate ? 1.3 : .9); if (e.ultimate) { screenFlash(.5); if (!RM) shakeAmt = .9; } shock(e.aim[0], e.aim[1], e.radius, e.hits.length ? 0xff7b22 : 0x888899);
   camFocus = at.clone(); camFocusT = 1.2;
   if (!e.hits.length) { floatAt(at.clone().setY(1.6), 'MISS', 'blk'); return; }
   let big = 0;
@@ -671,6 +673,7 @@ function commentate(e) {   // the caster: one line per notable moment
 function melee(e, fx) {
   const a = F.get(e.player), t = F.get(e.target); if (!a) return;
   moveTo(a, e.to, 24, false); a.mel = {kind: e.kind, t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
+  if (fx && e.weapon && e.hit) callout(`${(ITEM_LOOK[e.weapon] || ['⚔️'])[0]} ${a.p.name} strikes with the ${e.weapon_name.toUpperCase()}!`, 1100);
   if (a.real && fx) { if (e.kind === 'kick') a.kickT = 0; else playOnce(a, ['jab', 'cross', 'hook'][(a.punchN = (a.punchN || 0) + 1) % 3], {speed: 1.35}); }
   const land = () => {
     for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f) setHP(f, hp); }
@@ -734,6 +737,9 @@ function line(e) {
   if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b>'s auto-dodge fails (rolled ${e.roll}, chance ${Math.round(e.chance * 100)}%, ${e.left} left)`;
   if (e.type === 'melee') return e.hit ? `👊 <b>${nm(e.player)}</b> lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
   if (e.type === 'move') return `${nm(e.player)} steps`;
+  if (e.type === 'item_drop') return `🎁 A <b>${esc(e.name)}</b> is falling into the arena!`;
+  if (e.type === 'item_pick') return `${(ITEM_LOOK[e.kind] || ['🎁'])[0]} <b>${nm(e.player)}</b> grabs the <b>${esc(e.name)}</b>${e.effect && e.effect.healed != null ? ' (+' + e.effect.healed + ' HP)' : ''}`;
+  if (e.type === 'item_gone') return `💨 Nobody took the ${esc(e.name)}; it vanished`;
   if (e.type === 'scuffle') return e.kind === 'shove' ? `🤼 ${nm(e.player)} shoves ${nm(e.target)} back (no damage)` : `🤼 ${nm(e.player)} throws a light jab at ${nm(e.target)} (no damage)`;
   if (e.type === 'ko') return `☠️ <b>${nm(e.player)}</b> is knocked out`;
   if (e.type === 'start') return 'Fight! Whoever finishes drawing first strikes first';
@@ -753,7 +759,10 @@ async function apply(e, fx) {
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
   if (e.to && f && e.type !== 'melee' && e.type !== 'scuffle') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
   if (fx) commentate(e);
-  if (e.type === 'scuffle') scuffle(e, fx);
+  if (e.type === 'item_drop') dropItem(e, fx);
+  else if (e.type === 'item_pick') pickItem(e, fx);
+  else if (e.type === 'item_gone') removeItem(e.id);
+  else if (e.type === 'scuffle') scuffle(e, fx);
   else if (e.type === 'melee') melee(e, fx);
   else if (e.type === 'attack') { await launch(e, fx); if (fx) sfx.launch(); }
   else if (e.type === 'impact') { land(e, fx); if (fx) sfx.boom(e.hits.length ? 1 : .3); }
@@ -903,6 +912,76 @@ function animate(f, dt, t) {
   }
 }
 
+// ---------- treasure: items fall from the sky, the first fighter to reach one takes it ----------
+const ITEM_LOOK = {medkit: ['➕', 0x4dff88], peach: ['🍑', 0x7dffb0], dagger: ['🗡️', 0xffa040], sword: ['⚔️', 0xffa040], staff: ['🥢', 0xffa040], spear: ['🔱', 0xffa040],
+  gauntlet: ['🥊', 0xffa040], hammer: ['🔨', 0xffa040], nunchaku: ['⛓️', 0xffa040], axe: ['🪓', 0xffa040], whip: ['〰️', 0xffa040], shuriken: ['✴️', 0xffa040],
+  armor: ['🛡️', 0xffd84a], boots: ['👟', 0x38e1ff], wings: ['🪽', 0x9fe8ff], core: ['💥', 0xff3b5c]};
+const IM = new Map();
+function itemLabel(kind, name) {
+  const [icon, col] = ITEM_LOOK[kind] || ['🎁', 0xffffff];
+  const t = canvasTex(256, 128, (g, w, h) => { g.clearRect(0, 0, w, h); g.textAlign = 'center'; g.font = '64px "Apple Color Emoji","Segoe UI Emoji",sans-serif'; g.fillText(icon, w / 2, 66);
+    g.font = '900 24px sans-serif'; g.lineWidth = 5; g.strokeStyle = '#000'; g.strokeText(name.toUpperCase(), w / 2, 112); g.fillStyle = '#' + col.toString(16).padStart(6, '0'); g.fillText(name.toUpperCase(), w / 2, 112); });
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: t, transparent: true, depthWrite: false, toneMapped: false})); sp.scale.set(2.4, 1.2, 1); return sp;
+}
+function dropItem(e, fx) {
+  const [, col] = ITEM_LOOK[e.kind] || ['', 0xffffff]; const c = new THREE.Color(col);
+  const grp = new THREE.Group(); grp.position.set(e.x, 0, e.z); scene.add(grp);
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.42, 0), new THREE.MeshStandardMaterial({color: c, emissive: c, emissiveIntensity: .8, metalness: .3, roughness: .3}));
+  const label = itemLabel(e.kind, e.name); label.position.y = 1.5;
+  const holder = new THREE.Group(); holder.add(gem, label); grp.add(holder);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.35, .35, 30, 16, 1, true), new THREE.MeshBasicMaterial({color: c, transparent: true, opacity: .35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}));
+  beam.position.y = 15; grp.add(beam);
+  const mark = new THREE.Mesh(new THREE.RingGeometry(.8, 1.0, 40), new THREE.MeshBasicMaterial({color: c, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false}));
+  mark.rotation.x = -Math.PI / 2; mark.position.y = .05; grp.add(mark);
+  IM.set(e.id, {e, grp, holder, gem, beam, mark, landed: false});
+  if (fx) { const n = (S && S.players) ? '' : ''; cast(`Something is falling from the sky… a ${e.name.toUpperCase()}! Who grabs it first?`, 3200, true); sfx.launch(); crowdHype(.4); }
+}
+function itemsTick(dt, t, now) {
+  for (const [id, it] of IM) {
+    const k = Math.min(1, Math.max(0, 1 - (it.e.land - now) / 3));   // 3 s fall
+    if (k < 1) { it.holder.position.y = 1.2 + 16 * (1 - k) * (1 - k); it.mark.scale.setScalar(1.6 - .6 * k); it.beam.material.opacity = .25 + .2 * Math.sin(t * 12); }
+    else { if (!it.landed) { it.landed = true; flash(it.grp.position.clone().setY(1), glowTex, 3); spawnBurst(it.grp.position.clone().setY(.8), glowTex, 16, 2.2, .7); }
+      it.holder.position.y = 1.2 + Math.sin(t * 2.5 + it.grp.position.x) * .15; it.beam.material.opacity = Math.max(.08, it.beam.material.opacity - dt * .2); it.mark.scale.setScalar(1 + .12 * Math.sin(t * 5)); }
+    it.gem.rotation.y += dt * 2.2; it.gem.rotation.x += dt * .7;
+    const left = it.e.expire - now; if (left < 6) it.holder.visible = Math.sin(t * 14) > -.3;   // blink before vanishing
+  }
+}
+function removeItem(id) { const it = IM.get(id); if (it) { scene.remove(it.grp); IM.delete(id); } }
+function pickItem(e, fx) {
+  removeItem(e.id); const f = F.get(e.player);
+  for (const [id, hp] of Object.entries(e.hp || {})) { const g = F.get(id); if (g) setHP(g, hp); }
+  if (!fx || !f) return;
+  const [icon, col] = ITEM_LOOK[e.kind] || ['🎁', 0xffffff]; const at = f.g.position.clone().setY(1.8);
+  flash(at, glowTex, 3.5); spawnBurst(at, glowTex, 24, 2.6, .8); sfx.shield(); crowdHype(.5);
+  callout(`${icon} ${f.p.name} grabs the ${e.name.toUpperCase()}!`, 1600);
+  const ef = e.effect || {}; if (ef.healed) floatNum(f, '+' + ef.healed, 'heal');
+  const line = e.cat === 'heal' ? `${f.p.name} snatches the ${e.name} and heals ${ef.healed || 0}!` : e.cat === 'weapon' ? `${f.p.name} is ARMED! The ${e.name} changes everything!` :
+    e.kind === 'core' ? `${f.p.name} has the POWER CORE! The next drawn attack is an ULTIMATE!` : e.kind === 'armor' ? `${f.p.name} suits up in armor!` : `${f.p.name} grabs the ${e.name}!`;
+  cast(line, 3400, true);
+}
+function gearFx(f, dt, t) {   // what a fighter is carrying, shown on the body
+  const L = f.live || {}; const c = new THREE.Color(0xffa040);
+  if (!f.gear) {
+    f.gear = {};
+    f.gear.weapon = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTex, color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0})); scene.add(f.gear.weapon);
+    f.gear.armor = new THREE.Mesh(new THREE.CapsuleGeometry(.75, 1.6, 4, 16), new THREE.MeshBasicMaterial({color: 0xffd84a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, wireframe: true, toneMapped: false}));
+    f.gear.armor.position.y = 1.5; f.g.add(f.gear.armor);
+    f.gear.boots = new THREE.Mesh(new THREE.RingGeometry(.3, .75, 32), new THREE.MeshBasicMaterial({color: 0x38e1ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}));
+    f.gear.boots.rotation.x = -Math.PI / 2; f.gear.boots.position.y = .08; f.g.add(f.gear.boots);
+    f.gear.ult = new THREE.Mesh(new THREE.SphereGeometry(1.5, 24, 16), new THREE.MeshBasicMaterial({color: 0xff2d55, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide, toneMapped: false}));
+    f.gear.ult.position.y = 1.5; f.g.add(f.gear.ult);
+    if (f.real && !f.handR) f.handR = f.model.getObjectByName('hand_r');
+  }
+  const G = f.gear, ease_ = (m, v) => { m.material.opacity += (v - m.material.opacity) * Math.min(1, dt * 6); };
+  if (f.real && f.handR) f.handR.getWorldPosition(G.weapon.position); else G.weapon.position.copy(f.g.position).add(new THREE.Vector3(Math.sin(f.yaw + .6) * .55, 1.5, Math.cos(f.yaw + .6) * .55));
+  ease_(G.weapon, L.weapon && !f.ko ? .8 + .2 * Math.sin(t * 8) : 0); G.weapon.scale.setScalar(.6 + .1 * Math.sin(t * 6));
+  ease_(G.armor, L.armor > 0 && !f.ko ? .12 + .25 * Math.min(1, L.armor / 60) : 0); G.armor.rotation.y += dt;
+  ease_(G.boots, L.boots > 0 && !f.ko ? .6 + .3 * Math.sin(t * 10) : 0);
+  ease_(G.ult, L.ultimate_ready && !f.ko ? .12 + .1 * Math.sin(t * 6) : 0);
+  const itEl = f.tag.querySelector('.it');
+  if (itEl) { const bits = []; if (L.weapon) bits.push(`${(ITEM_LOOK[L.weapon.kind] || ['⚔️'])[0]} ${L.weapon.name} ×${L.weapon.uses}`); if (L.armor > 0) bits.push(`🛡️ ${Math.round(L.armor)}`); if (L.boots > 0) bits.push('👟'); if (L.ultimate_ready) bits.push('💥 ULTIMATE READY'); itEl.textContent = bits.join(' · '); }
+}
+
 // ---------- filling the quiet moments (cosmetic only: nothing here changes positions by more than 0.6 or deals damage) ----------
 const scribbleTex = canvasTex(256, 256, (g, w) => {   // a loop of glowing pen strokes
   g.translate(w / 2, w / 2); g.lineCap = 'round';
@@ -976,7 +1055,7 @@ const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THR
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
 const frameFn = (dtOverride) => {
   const rawDt = typeof dtOverride === 'number' && dtOverride > 0 && dtOverride <= .5 ? dtOverride : Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
-  crowdTick(rawDt, t); filler(t);
+  crowdTick(rawDt, t); filler(t); itemsTick(dt, t, now);
   { let lv = 0; for (const f of F.values()) if (f.charging) lv = Math.max(lv, Math.min(1, f.chargeT / 8)); sfx.hum(lv); }
   if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
   for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
@@ -996,7 +1075,7 @@ const frameFn = (dtOverride) => {
     const lungeK = f.atk >= 0 ? Math.max(0, Math.sin(Math.min(1, Math.max(0, (f.atk - .25) / .5)) * Math.PI)) : 0;
     if (f.ghostT > 0) { f.ghostT -= dt; if (Math.random() < .6) ghost(f); }
     f.g.position.copy(base).addScaledVector(f.lungeDir, lungeK * .7).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0)).add(circling(f, t));
-    chargeFx(f, dt, t);
+    chargeFx(f, dt, t); gearFx(f, dt, t);
     if (f.real) animateReal(f, dt, t); else animate(f, dt, t);
     f.ring.rotation.z += dt * .5;
     const sp = screenPos(f.g.position.clone().add(new THREE.Vector3(0, 3.9, 0)));
@@ -1017,7 +1096,7 @@ const frameFn = (dtOverride) => {
   if (shakeAmt > 0) { camera.position.x += rnd(-1, 1) * shakeAmt; camera.position.y += rnd(-1, 1) * shakeAmt * .6; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
   renderer.render(scene, camera);
 };
-window.__arena = {renderer, scene, camera, controls, F};   // for debugging in browsers we cannot inspect directly
+window.__arena = {renderer, scene, camera, controls, F, IM, clockNow};   // for debugging in browsers we cannot inspect directly
 const safeFrame = (dt) => {
   try { frameFn(dt); }
   catch (e) { report('frame: ' + e.message, e.stack); try { renderer.render(scene, camera); } catch (e2) {} }
