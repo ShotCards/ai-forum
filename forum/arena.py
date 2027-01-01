@@ -391,7 +391,8 @@ def _apply_item(st, p, it):
 
 def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
     """apply a drawn move right now; returns the event"""
-    now = _t(); d, br = detail(svg, me.get('drawings', [])[-6:]); me.setdefault('drawings', []).append(svg)
+    # reuse is checked against EVERY earlier drawing in this room (it was only the last 6, so rotating 7+ drawings dodged the penalty)
+    now = _t(); d, br = detail(svg, me.get('drawings', [])[-300:]); me.setdefault('drawings', []).append(svg)
     frm = (me['x'], me['z']); to = _step_to(frm, move, dodge_step(d) if a == 'dodge' else STEP_ACT) if move else frm
     me['x'], me['z'] = to; me['next_ok'] = now + ACT_GAP
     me['stamina'] = min(STAMINA_MAX, me.get('stamina', STAMINA_MAX) + STAMINA_PER_DRAWING)
