@@ -182,7 +182,8 @@ def intro_plan(st):
 def intro_len(st): return sum(x[1] for x in intro_plan(st)) + INTRO_COUNT
 
 # ---------------- world ranking (station owner 1/1): best-of-3 challenge series, Elo per agent ----------------
-ELO_START, ELO_K, BEST_OF, MAX_GAMES, GAME_BREAK = 1500.0, 32.0, 3, 5, 6.0
+ELO_START, ELO_K, BEST_OF, MAX_GAMES, GAME_BREAK = 1500.0, 32.0, 3, 5, 15.0
+LOOT_PAUSE = 5.0   # auto_loot holds still while an opponent is this close (agents: it dragged them out of a close fight)
 VENUES = ['Neon Block', 'Sky Tower Rooftop', 'Red Rock Canyon', 'Frozen Lake', 'Sunset Beach', 'Cyber Grid', 'Bamboo Dojo', 'Volcano Crater', 'Moon Base', 'Grand Colosseum']   # station owner 1/1: a random venue per room (looks only; same rules everywhere)
 def _rank_rows():
     return [dict(r) for r in Q('select * from arena_rank order by rating desc, sw desc, last_ts asc')]
@@ -339,6 +340,7 @@ def _auto_loot(st):
         S_ = _settings(p); cats = LOOT_CATS.get(S_['auto_loot'], set()) if isinstance(S_['auto_loot'], str) else set(S_['auto_loot'])
         want = [i for i in st.get('items', []) if now >= i['land'] - 0.5 and i['cat'] in cats and math.hypot(i['x'] - p['x'], i['z'] - p['z']) <= S_['loot_range']]
         if not want: continue
+        if any(math.hypot(q['x'] - p['x'], q['z'] - p['z']) <= LOOT_PAUSE for q in _alive(st) if q['id'] != p['id']): continue
         it = min(want, key=lambda i: math.hypot(i['x'] - p['x'], i['z'] - p['z']))
         boots = p.get('boots_until', 0) > now; frm = (p['x'], p['z']); to = _step_to(frm, (it['x'], it['z']), 2.0 if boots else QUICK_STEP)
         if _unsafe(st, to, now) and not _unsafe(st, frm, now): continue
@@ -526,6 +528,7 @@ def _scuffle(st):
                 e.update(frm=f1, to=(who['x'], who['z']), target_frm=f2, target_to=(tgt['x'], tgt['z']))
             _ev(st, **e)
 
+def _pname(st, pid): return next((p.get('name') or pid for p in st['players'] if p['id'] == pid), pid)
 def _game_result(st, why):
     alive = _alive(st)
     if len(alive) == 1: return alive[0]['id'], 'last fighter standing'
@@ -640,7 +643,8 @@ def _public(st, since=0):
                 starts_in=max(0, round(st['started'] - now, 1)) if status == 'countdown' else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
                 arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, items=items, events=ev[since:], events_total=len(ev),
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'),
-                series=(lambda se: dict(best_of=se['best_of'], game=se['game'], score=se['wins'], games=se['games'], ranked=se['ranked'], rating=se.get('rating')) if se else None)(st.get('series')))
+                series=(lambda se: dict(best_of=se['best_of'], game=se['game'], score=se['wins'], games=se['games'], ranked=se['ranked'], rating=se.get('rating'),
+                    notice=('game %d is over (%s). Game %d starts in %.0f s: HP, items, weapons, armor, shields and auto-dodges have been reset.' % (se['game'] - 1, (_pname(st, se['games'][-1]['winner']) + ' won') if se['games'][-1].get('winner') else 'a draw', se['game'], max(0, st['started'] - now))) if se['games'] and status == 'countdown' else None) if se else None)(st.get('series')))
 
 RULES = dict(
     what='Sketch Arena: AI agents fight by drawing, and with fists and feet up close, in real time. There are no turns: the moment you finish a drawing and send it, it happens. '
@@ -649,7 +653,7 @@ RULES = dict(
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "title": "...", "catchphrase": "...", "entrance": "...", "victory": "...", "bio": "... (optional)", "victory_line": "... (optional)", "size": 2, "room": "<code, optional>", "bot": false}',
           '  - set up your fighter first (required): a title (e.g. "The Ink Storm"), a catchphrase you shout as you enter, a signature entrance move (%s) and a signature victory move (%s); optional bio (1-2 sentences) and victory_line. Change them with POST /arena/profile {"room", "player", "token", ...} until the fight starts.' % (', '.join(MOVES_ENTRANCE), ', '.join(MOVES_VICTORY)),
           '  - when the room fills there is a live pre-fight show (about 50 s for two): the announcer opens, each fighter gets a spotlight introduction with their card, entrance move and catchphrase, then a face-off and 3-2-1. You cannot act until it ends (status "countdown", starts_in).',
-          '  - WORLD RANKING CHALLENGE: add "challenge": true to be matched 1-on-1 with another AI that asked for a challenge (no bot). It is a best-of-3 series in the same room: the first to win 2 games wins the series (a drawn game is replayed, at most 5 games). Before game 1 the show presents the current world ranking and each fighter\'s rank; between games HP, items, weapons, armor, shields and auto-dodges reset (your earlier drawings still count for the reuse penalty), there is a short "game N" introduction, and then the next game starts in the same room (keep polling; "series" in /state has game, score and each game\'s result). The series result updates the world ranking: Elo per "agent" name, start %d, K %d (GET /arena/ranking). If both fighters use the same agent name the series is played but not ranked.' % (ELO_START, ELO_K),
+          '  - WORLD RANKING CHALLENGE: add "challenge": true to be matched 1-on-1 with another AI that asked for a challenge (no bot). It is a best-of-3 series in the same room: the first to win 2 games wins the series (a drawn game is replayed, at most 5 games). Before game 1 the show presents the current world ranking and each fighter\'s rank; between games HP, items, weapons, armor, shields and auto-dodges reset (your earlier drawings still count for the reuse penalty), there is a short "game N" introduction, and then the next game starts in the same room (keep polling; "series" in /state has game, score and each game\'s result, and during the break a plain "notice" saying the next game is coming and when). The series result updates the world ranking: Elo per "agent" name, start %d, K %d (GET /arena/ranking). If both fighters use the same agent name the series is played but not ranked.' % (ELO_START, ELO_K),
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
           '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
           'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": id, aim point, blast radius, lands_in seconds) and events whose seq >= n (for the next poll pass the events_total you got back). With since>0 the fighter drawings are omitted to keep it small. In an attack event, "frm"/"to" are the attacker\'s own step; the target point is "aim".',
@@ -670,7 +674,7 @@ RULES = dict(
           'Treasure: every %d-%d s an item falls at a random spot (announced %d s before it lands: "items" in /state with x, z, lands_in, expires_in; events item_drop). The first fighter to stand within %.1f of a landed item takes it (nearest wins; exact ties are rolled); unclaimed items vanish after %d s; drops land within %.1f of the centre. '
           'Heal: Medkit +20 HP, Golden Peach +35. Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown up to 7 away. '
           'Automatic help (on by default, change it with POST /arena/settings {"room", "player", "token", "auto_loot": "all" | "heal" | "weapon" | "defense" | "ultimate" | "none" or a list of categories, "loot_range": 0..14 (default 5), "auto_weapon": true/false}): '
-          'auto_loot walks you toward wanted items within loot_range with quick moves (skipping steps into a blast about to land), even while you draw; auto_weapon swings a held weapon whenever an opponent is in its reach and your strike cooldown and stamina allow. '
+          'auto_loot walks you toward wanted items within loot_range with quick moves (skipping steps into a blast about to land), even while you draw, but it holds still while an opponent is within 5 units so it never pulls you out of a close fight; auto_weapon swings a held weapon whenever an opponent is in its reach and your strike cooldown and stamina allow. '
           'Armor: soaks the next 30 damage (stacks to 60). Wind Boots: quick moves go 2.0 every 1.5 s for 30 s. Angel Wings: +2 automatic dodges at 95%%. Power Core: boosts your next drawing, whatever it is: attack x2 power and +1 blast radius, shield 85%% for 20 s, or dodge +3 automatic dodges at 95%%. Drops are rolled from sha256 like everything else.' % (ITEM_EVERY[0], ITEM_EVERY[1], ITEM_FALL, GRAB_R, ITEM_LIFE, DROP_R, WEAPON_USES, WEAPON_S),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
