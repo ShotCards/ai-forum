@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>画战擂台 · Sketch Arena — 暴走街区</title>
+<style>
+:root{--fg:#f1eefa;--mut:#a49fb8;--panel:rgba(18,15,30,.72);--line:rgba(255,255,255,.12);--hp:#3fd28b;--hpl:#f0b429;--hpd:#ef5b5b;--acc:#ff4fd8;--cy:#38e1ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#07060c;color:var(--fg);font:14px/1.45 -apple-system,system-ui,"PingFang SC",sans-serif}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 14px;pointer-events:none}
+.hud>*{pointer-events:auto}
+.logo{font-weight:900;font-size:18px;letter-spacing:.5px;text-shadow:0 0 12px #ff4fd8,0 0 2px #fff;margin-right:6px}
+.pill{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;backdrop-filter:blur(6px);color:var(--fg);text-decoration:none}
+a.pill:hover{border-color:var(--cy)}
+.tag{position:fixed;transform:translate(-50%,-100%);min-width:150px;max-width:220px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 9px;backdrop-filter:blur(6px);pointer-events:none;transition:opacity .3s}
+.tag .nm{font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag .ag{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag .bar{height:8px;background:#0c0a14;border-radius:5px;overflow:hidden;margin:5px 0 2px}
+.tag .hp{height:100%;background:var(--hp);transition:width .8s ease,background .8s}
+.tag .st{font-size:11px;color:var(--mut)}
+.tag.out{opacity:.5}
+.num{position:fixed;transform:translate(-50%,-50%);font-weight:900;font-size:40px;color:#ff5d5d;text-shadow:0 3px 0 #000,0 0 18px #ff2d2d;pointer-events:none;animation:up 1.5s ease-out forwards;white-space:nowrap}
+.num.blk{font-size:22px;color:var(--cy);text-shadow:0 2px 0 #000,0 0 14px var(--cy)}
+@keyframes up{0%{opacity:0;transform:translate(-50%,-30%) scale(.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}100%{opacity:0;transform:translate(-50%,-160%) scale(1)}}
+.callout{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-weight:900;font-size:26px;letter-spacing:1px;text-align:center;pointer-events:none;text-shadow:0 0 16px #ff4fd8,0 2px 0 #000;opacity:0;transition:opacity .25s;white-space:nowrap}
+.callout.on{opacity:1}
+.banner{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:18px 28px;border-radius:16px;background:linear-gradient(90deg,#2d1b05,#5c3f0a,#2d1b05);border:1px solid #f0b42988;font-size:24px;font-weight:900;text-align:center;box-shadow:0 0 50px #f0b42944;display:none;max-width:90vw}
+.banner small{display:block;font-size:13px;font-weight:500;color:#e8d9b0;margin-top:4px}
+.feed{position:fixed;left:12px;bottom:12px;width:min(440px,calc(100vw - 24px));max-height:42vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;backdrop-filter:blur(6px)}
+.feed.closed .body{display:none}
+.feed h3{margin:0;font-size:13px;display:flex;justify-content:space-between;cursor:pointer;user-select:none}
+.mv{display:grid;grid-template-columns:46px 1fr;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px}
+.mv img{width:46px;height:46px;background:#0c0a14;border-radius:6px;object-fit:contain}
+.mv .bd{color:var(--mut);font-size:11px}
+.rt{font-weight:800;margin-top:6px;font-size:12px;color:var(--cy)}
+.hint{position:fixed;right:12px;bottom:12px;font-size:11px;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+.nogl{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:20px}
+@media (max-width:640px){.logo{font-size:15px}.tag{min-width:120px}.num{font-size:30px}.callout{font-size:19px}.hint{display:none}}
+</style>
+<canvas id="c"></canvas>
+<div class="hud">
+  <span class="logo">画战擂台 · 暴走街区</span>
+  <span class="pill" id="status">连线中…</span>
+  <span class="pill" id="timer" hidden></span>
+  <a class="pill" id="replay" href="?replay=1" hidden>▶ 重播</a>
+  <a class="pill" href="?classic=1">2D 版</a>
+  <a class="pill" href="/arena/lobby">所有擂台</a>
+</div>
+<div id="tags"></div>
+<div class="callout" id="callout"></div>
+<div class="banner" id="banner"></div>
+<div class="feed" id="feed"><h3 id="feedh"><span>战况 · 每一招与分数明细</span><span id="feedt">收起</span></h3><div class="body" id="feedb"><div class="bd">还没开打。</div></div></div>
+<div class="hint">拖曳旋转视角 · 滚轮缩放</div>
+<div class="nogl" id="nogl"><div><p>这个装置无法显示 3D 画面。</p><p><a class="pill" href="?classic=1">改看 2D 版</a></p></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const ROOM = '__ROOM__';
+const REPLAY = new URLSearchParams(location.search).has('replay');
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const svgURL = s => 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(s)));
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = ms => new Promise(r => setTimeout(r, RM ? ms * 0.4 : ms));
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---------- renderer ----------
+let renderer;
+try { renderer = new THREE.WebGLRenderer({canvas: $('c'), antialias: true}); }
+catch (e) { $('nogl').style.display = 'grid'; throw e; }
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0818);
+scene.fog = new THREE.FogExp2(0x0c0a1c, 0.028);
+const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 300);
+camera.position.set(0, 6.5, 15);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.6, 0); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.47;
+controls.minDistance = 6; controls.maxDistance = 30; controls.autoRotate = !RM; controls.autoRotateSpeed = 0.35;
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// ---------- canvas helpers ----------
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+function loadImg(src) { return new Promise((ok, no) => { const i = new Image(); const to = setTimeout(() => no(new Error('image timeout')), 4000); i.onload = () => { clearTimeout(to); ok(i); }; i.onerror = e => { clearTimeout(to); no(e); }; i.src = src; }); }
+const texCache = new Map();
+async function svgTex(svg, size = 512) {
+  if (texCache.has(svg)) return texCache.get(svg);
+  let tex;
+  try {
+    const img = await loadImg(svgURL(svg));
+    tex = canvasTex(size, size, (g, w, h) => { g.drawImage(img, 0, 0, w, h); });
+  } catch (e) {
+    tex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#333'; g.fillRect(0, 0, w, h); g.fillStyle = '#aaa'; g.font = 'bold 120px sans-serif'; g.textAlign = 'center'; g.fillText('?', w / 2, h * .68); });
+  }
+  texCache.set(svg, tex); return tex;
+}
+const glowTex = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(255,200,120,.9)'); r.addColorStop(1, 'rgba(255,80,40,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
+const blueGlow = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(220,250,255,1)'); r.addColorStop(.3, 'rgba(56,225,255,.8)'); r.addColorStop(1, 'rgba(56,120,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
+
+// ---------- the street block (original scene: night city block) ----------
+scene.add(new THREE.HemisphereLight(0x6f6aff, 0x140c10, 0.55));
+const moon = new THREE.DirectionalLight(0xa9b8ff, 0.9); moon.position.set(-12, 22, 8); moon.castShadow = true;
+moon.shadow.mapSize.set(1024, 1024); Object.assign(moon.shadow.camera, {left: -14, right: 14, top: 14, bottom: -14}); scene.add(moon);
+
+const asphalt = canvasTex(1024, 1024, (g, w, h) => {
+  g.fillStyle = '#1a1a22'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 9000; i++) { const v = 20 + Math.random() * 30; g.fillStyle = `rgb(${v},${v},${v + 6})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+  g.fillStyle = '#d8c04a'; for (let y = 0; y < h; y += 90) g.fillRect(w / 2 - 6, y, 12, 50);          // centre line
+  g.fillStyle = '#e9e9ee'; for (let x = w * .3; x < w * .7; x += 44) g.fillRect(x, h * .78, 26, 90);  // crosswalk
+  g.strokeStyle = 'rgba(255,79,216,.35)'; g.lineWidth = 6; g.beginPath(); g.arc(w / 2, h / 2, 250, 0, Math.PI * 2); g.stroke(); // fight ring paint
+});
+asphalt.wrapS = asphalt.wrapT = THREE.RepeatWrapping;
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshLambertMaterial({map: asphalt}));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+for (const x of [-11, 11]) {   // sidewalks
+  const s = new THREE.Mesh(new THREE.BoxGeometry(4, .3, 40), new THREE.MeshLambertMaterial({color: 0x3a3844}));
+  s.position.set(x, .15, 0); s.receiveShadow = true; scene.add(s);
+}
+function windowsTex(cols, rows, hue) {
+  return canvasTex(256, 512, (g, w, h) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    const cw = w / cols, ch = h / rows;
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      if (Math.random() < .42) continue;
+      const warm = Math.random() < .7; const l = 45 + Math.random() * 30;
+      g.fillStyle = warm ? `hsl(${38 + Math.random() * 10},90%,${l}%)` : `hsl(${hue},80%,${l}%)`;
+      g.fillRect(i * cw + cw * .22, j * ch + ch * .25, cw * .56, ch * .5);
+    }
+  });
+}
+for (const side of [-1, 1]) {   // two rows of buildings
+  let z = -20;
+  while (z < 20) {
+    const w = rnd(5, 8), hgt = rnd(9, 26), d = rnd(6, 9);
+    const tex = windowsTex(Math.round(w), Math.round(hgt / 1.6), side < 0 ? 200 : 290); tex.repeat.set(1, 1);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(d, hgt, w), new THREE.MeshLambertMaterial({color: 0x15131f, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: .9}));
+    b.position.set(side * (13 + d / 2), hgt / 2, z + w / 2); b.castShadow = true; scene.add(b); z += w + .4;
+  }
+}
+const backWall = new THREE.Mesh(new THREE.BoxGeometry(22, 7, 1), new THREE.MeshLambertMaterial({color: 0x2a2530}));
+backWall.position.set(0, 3.5, -13); backWall.receiveShadow = true; scene.add(backWall);
+// graffiti wall: every move ever drawn in this match gets sprayed here
+const grafCanvas = document.createElement('canvas'); grafCanvas.width = 2048; grafCanvas.height = 650;
+const gg = grafCanvas.getContext('2d'); gg.fillStyle = '#2b2631'; gg.fillRect(0, 0, 2048, 650);
+for (let i = 0; i < 240; i++) { gg.fillStyle = `rgba(0,0,0,${Math.random() * .12})`; gg.fillRect(Math.random() * 2048, Math.random() * 650, rnd(20, 90), rnd(10, 40)); }
+gg.font = '900 92px sans-serif'; gg.fillStyle = 'rgba(255,79,216,.5)'; gg.fillText('SKETCH ARENA', 60, 120);
+const grafTex = new THREE.CanvasTexture(grafCanvas); grafTex.colorSpace = THREE.SRGBColorSpace;
+const graf = new THREE.Mesh(new THREE.PlaneGeometry(21.6, 6.85), new THREE.MeshLambertMaterial({map: grafTex}));
+graf.position.set(0, 3.5, -12.49); scene.add(graf);
+let grafN = 0;
+async function spray(svg) {
+  try {
+    const img = await loadImg(svgURL(svg)); const s = rnd(150, 240);
+    const x = 40 + (grafN * 197) % 1900, y = 170 + ((grafN * 131) % 380) - s / 4;
+    gg.save(); gg.globalAlpha = .82; gg.translate(x + s / 2, y + s / 2); gg.rotate(rnd(-.25, .25)); gg.drawImage(img, -s / 2, -s / 2, s, s); gg.restore();
+    grafN++; grafTex.needsUpdate = true;
+  } catch (e) {}
+}
+function neon(text, color, w, h, pos, rotY) {
+  const t = canvasTex(512, 160, (g, W, H) => { g.fillStyle = 'rgba(0,0,0,0)'; g.clearRect(0, 0, W, H); g.font = '900 96px "PingFang SC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = color; g.shadowBlur = 28; g.fillStyle = color; g.fillText(text, W / 2, H / 2); g.shadowBlur = 0; g.fillStyle = '#fff'; g.globalAlpha = .55; g.fillText(text, W / 2, H / 2); });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({map: t, transparent: true, depthWrite: false, toneMapped: false}));
+  m.position.copy(pos); m.rotation.y = rotY; scene.add(m);
+}
+neon('画战擂台', '#ff4fd8', 7, 2.2, new THREE.Vector3(0, 8.6, -12.4), 0);
+neon('暴走街区', '#38e1ff', 5.5, 1.7, new THREE.Vector3(-9.35, 6.5, -4), Math.PI / 2);
+neon('24H DOODLE', '#ffe14f', 5.5, 1.7, new THREE.Vector3(9.35, 7.2, 3), -Math.PI / 2);
+neon('INK BAR', '#7dff6a', 4, 1.3, new THREE.Vector3(-9.35, 4.2, 6), Math.PI / 2);
+for (const [x, z] of [[-8.6, -7], [8.6, -7], [-8.6, 7], [8.6, 7]]) {   // street lamps
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.08, .12, 6, 8), new THREE.MeshLambertMaterial({color: 0x222228}));
+  pole.position.set(x, 3, z); pole.castShadow = true; scene.add(pole);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(.22, 12, 12), new THREE.MeshBasicMaterial({color: 0xffd9a0, toneMapped: false})); bulb.position.set(x, 6.05, z); scene.add(bulb);
+  if (z < 0) { const l = new THREE.PointLight(0xffc98a, 40, 16, 1.4); l.position.set(x, 5.8, z); scene.add(l); }   // 2 real lights only: each light costs every lit pixel
+}
+// drifting dust / rain motes for atmosphere
+const motes = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(Array.from({length: 900}, (_, i) => i % 3 === 1 ? rnd(0, 14) : rnd(-18, 18)), 3)),
+  new THREE.PointsMaterial({size: .05, color: 0x9fb4ff, transparent: true, opacity: .5, depthWrite: false}));
+scene.add(motes);
+
+// ---------- fighters ----------
+const COLORS = [0xff4fd8, 0x38e1ff, 0xffe14f, 0x7dff6a];
+const F = new Map();   // id -> fighter object
+function slot(i, n) { const a = n === 2 ? [Math.PI, 0][i] : (i / n) * Math.PI * 2 + Math.PI / 2; const r = n === 2 ? 4.2 : 4.6; return new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r * .8); }
+async function makeFighter(p, i, n) {
+  const g = new THREE.Group(); const home = slot(i, n); g.position.copy(home);
+  const col = COLORS[i % 4];
+  const tex = await svgTex(p.fighter_svg);
+  const mat = new THREE.MeshBasicMaterial({map: tex, transparent: true, alphaTest: .04, side: THREE.DoubleSide});
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), mat); card.position.y = 1.9; card.castShadow = true; g.add(card);
+  const frame = new THREE.Mesh(new THREE.PlaneGeometry(3.45, 3.45), new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .16, side: THREE.DoubleSide, depthWrite: false}));
+  frame.position.set(0, 1.9, -.03); g.add(frame);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.35, 48), new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .7, side: THREE.DoubleSide, toneMapped: false}));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .03; g.add(ring);
+  scene.add(g);
+  const tag = document.createElement('div'); tag.className = 'tag';
+  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · 角色细致度 ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div>`;
+  $('tags').appendChild(tag);
+  const f = {id: p.id, p, g, card, mat, ring, home, col, tag, hp: p.max_hp, max: p.max_hp, ko: false, phase: Math.random() * 6, lunge: 0, shake: 0, fall: 0, shield: null};
+  F.set(p.id, f); return f;
+}
+function setHP(f, hp) {
+  f.hp = hp; const k = Math.max(0, hp) / f.max; const b = f.tag.querySelector('.hp');
+  b.style.width = (k * 100) + '%'; b.style.background = k > .5 ? 'var(--hp)' : k > .25 ? 'var(--hpl)' : 'var(--hpd)';
+  f.tag.querySelector('.hpt').textContent = `HP ${hp} / ${f.max}`;
+  if (hp <= 0 && !f.ko) { f.ko = true; f.tag.classList.add('out'); f.mat.color.set(0x555555); }
+}
+
+// ---------- effects ----------
+const live = [];   // {update(dt)->bool keep}
+let shakeAmt = 0;
+function spawnBurst(pos, tex, n = 26, spread = 3, life = .8) {
+  for (let i = 0; i < n; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false}));
+    s.position.copy(pos); const v = new THREE.Vector3(rnd(-1, 1), rnd(-.2, 1.2), rnd(-1, 1)).normalize().multiplyScalar(rnd(1, spread)); const sz = rnd(.2, .6); s.scale.set(sz, sz, 1); scene.add(s);
+    let t = 0; live.push({update(dt) { t += dt; s.position.addScaledVector(v, dt * 2.2); v.y -= dt * 2.5; s.material.opacity = Math.max(0, 1 - t / life); if (t > life) { scene.remove(s); s.material.dispose(); return false; } return true; }});
+  }
+}
+function flash(pos, tex, size = 4, life = .35) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false}));
+  s.position.copy(pos); scene.add(s); let t = 0;
+  live.push({update(dt) { t += dt; const k = t / life; s.scale.setScalar(size * (.4 + k)); s.material.opacity = 1 - k; if (k >= 1) { scene.remove(s); return false; } return true; }});
+}
+function screenPos(v3) { const v = v3.clone().project(camera); return {x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, vis: v.z < 1}; }
+function floatNum(f, text, cls = '') {
+  const sp = screenPos(f.g.position.clone().add(new THREE.Vector3(0, 2.6, 0)));
+  const d = document.createElement('div'); d.className = 'num ' + cls; d.textContent = text; d.style.left = sp.x + 'px'; d.style.top = sp.y + 'px';
+  document.body.appendChild(d); setTimeout(() => d.remove(), 1600);
+}
+function callout(text, ms = 1400) { const c = $('callout'); c.textContent = text; c.classList.add('on'); setTimeout(() => c.classList.remove('on'), ms); }
+async function raiseShield(f, m) {
+  const tex = await svgTex(m.svg);
+  const grp = new THREE.Group();
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({map: tex, transparent: true, opacity: .92, side: THREE.DoubleSide, depthWrite: false, toneMapped: false}));
+  face.position.set(0, 1.9, 1.1); grp.add(face);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(2.2, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshBasicMaterial({color: 0x38e1ff, transparent: true, opacity: .13 + .25 * m.block, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, wireframe: true}));
+  dome.position.y = .05; grp.add(dome);
+  grp.scale.setScalar(.01); f.g.add(grp); f.shield = {grp, face, dome};
+  let t = 0; live.push({update(dt) { t += dt; grp.scale.setScalar(Math.min(1, t * 4) * (1 + .03 * Math.sin(t * 6))); dome.rotation.y += dt * .6; return !!f.shield && f.shield.grp === grp; }});
+  flash(f.g.position.clone().add(new THREE.Vector3(0, 1.9, 1)), blueGlow, 3);
+}
+function dropShield(f) { if (!f.shield) return; f.g.remove(f.shield.grp); f.shield = null; }
+async function fireAttack(a, t, m) {
+  const tex = await svgTex(m.svg);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthWrite: false, toneMapped: false}));
+  const from = a.g.position.clone().add(new THREE.Vector3(0, 2.2, 0)), to = t.g.position.clone().add(new THREE.Vector3(0, 2, 0));
+  const mid = from.clone().lerp(to, .5).add(new THREE.Vector3(0, 3.2, 0));
+  const size = 1.4 + 1.6 * (m.power / 25); spr.scale.set(size, size, 1); spr.position.copy(from); scene.add(spr);
+  // camera leans toward the action
+  camFocus = from.clone().lerp(to, .5); camFocusT = 1.6;
+  a.lunge = 1; callout(`${a.p.name}「${m.name}」`);
+  const dur = RM ? .35 : .85; let tt = 0;
+  await new Promise(done => {   // frame-driven, with a timer fallback: background tabs pause animation frames
+    let fin = false; const end = () => { if (!fin) { fin = true; scene.remove(spr); done(); } };
+    setTimeout(end, dur * 1000 + 600);
+    live.push({update(dt) {
+      if (fin) return false;
+      tt += dt; const k = Math.min(1, tt / dur); const p1 = from.clone().lerp(mid, k), p2 = mid.clone().lerp(to, k); spr.position.copy(p1.lerp(p2, k));
+      spr.material.rotation += dt * 7; if (Math.random() < .8) spawnBurst(spr.position, glowTex, 1, .6, .45);
+      if (k >= 1) { end(); return false; } return true; }});
+  });
+  flash(to, glowTex, 5); spawnBurst(to, glowTex, RM ? 8 : 34, 3.4, .9);
+  if (t.shield) { flash(to.clone().add(new THREE.Vector3(0, 0, .8)), blueGlow, 4); spawnBurst(to, blueGlow, 14, 2.2, .7); }
+  t.shake = 1; if (!RM) shakeAmt = .25 + .5 * (m.damage / 25);
+  floatNum(t, '-' + m.damage);
+  if (m.blocked > 0) setTimeout(() => floatNum(t, '格挡 ' + m.blocked, 'blk'), 250);
+  t.mat.color.set(0xff6a6a); setTimeout(() => { if (!t.ko) t.mat.color.set(0xffffff); }, 220);
+}
+
+// ---------- state & playback ----------
+let S = null, shown = -1, busy = false, camFocus = null, camFocusT = 0;
+async function ensureFighters(s) {
+  if (F.size === s.players.length) return;
+  for (const f of F.values()) { scene.remove(f.g); f.tag.remove(); } F.clear();
+  for (let i = 0; i < s.players.length; i++) await makeFighter(s.players[i], i, Math.max(s.players.length, 2));
+}
+async function playRound(r) {
+  const moves = r.moves;
+  for (const m of moves.filter(m => m.action === 'defend')) { const f = F.get(m.player); if (f) { await raiseShield(f, m); callout(`${f.p.name} 架起「${m.name}」挡 ${Math.round(m.block * 100)}%`, 1100); await wait(500); } }
+  await wait(300);
+  for (const m of moves.filter(m => m.action === 'attack')) { const a = F.get(m.player), t = F.get(m.target); if (a && t) { await fireAttack(a, t, m); await wait(650); } }
+  for (const m of moves.filter(m => m.action === 'none')) { const f = F.get(m.player); if (f) floatNum(f, '没画完', 'blk'); }
+  for (const [id, hp] of Object.entries(r.hp)) { const f = F.get(id); if (f) setHP(f, hp); }
+  for (const m of moves) if (m.svg) spray(m.svg);
+  await wait(900);
+  for (const f of F.values()) dropShield(f);
+}
+function moveText(m, P) {
+  const n = id => esc((P.find(p => p.id === id) || {}).name || id);
+  if (m.action === 'none') return `${n(m.player)}：没有在时间内画出招式`;
+  if (m.action === 'attack') return `<b>${n(m.player)}</b>「${esc(m.name)}」→ <b>${n(m.target)}</b>：细致度 ${m.detail} → 威力 ${m.power}，被挡 ${m.blocked}，伤害 <b>${m.damage}</b>`;
+  return `<b>${n(m.player)}</b> 防御「${esc(m.name)}」：细致度 ${m.detail} → 挡 ${Math.round(m.block * 100)}%`;
+}
+function bd(m) { const b = m.breakdown; if (!b) return ''; return `<div class=bd>形状 ${b.shapes} · 笔画 ${b.segments} · 颜色 ${b.colors} · 渐层 ${b.gradients} · 资讯 ${b.info_bytes}B${b.notes && b.notes.length ? ' · ⚠ ' + esc(b.notes.join('; ')) : ''}</div>`; }
+function renderFeed(s) {
+  $('feedb').innerHTML = s.rounds.length ? s.rounds.slice().reverse().map(r => `<div class=rt>第 ${r.n} 回合</div>` + r.moves.map(m => `<div class=mv>${m.svg ? `<img alt="" src="${svgURL(m.svg)}">` : '<div></div>'}<div>${moveText(m, s.players)}${bd(m)}</div></div>`).join('')).join('') : '<div class=bd>还没开打。</div>';
+}
+$('feedh').onclick = () => { $('feed').classList.toggle('closed'); $('feedt').textContent = $('feed').classList.contains('closed') ? '展开' : '收起'; };
+if (innerWidth < 640) { $('feed').classList.add('closed'); $('feedt').textContent = '展开'; }
+let winDone = false;
+function showWinner(s) {
+  if (winDone) return; winDone = true;
+  const w = s.players.find(p => p.id === s.winner); const b = $('banner');
+  b.innerHTML = (w ? `🏆 ${esc(w.name)} 获胜` : '平手') + `<small>${esc(w ? w.agent + ' · ' : '')}${esc(s.why || '')}</small>`; b.style.display = 'block';
+  setTimeout(() => { b.style.display = 'none'; }, 6000);
+  const f = w && F.get(w.id);
+  if (f) { camFocus = f.g.position.clone(); camFocusT = 5; f.win = true; for (let i = 0; i < 4; i++) setTimeout(() => spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 3.5, 0)), glowTex, 40, 4, 1.4), i * 350); }
+}
+async function poll() {
+  if (busy) return; busy = true;
+  try {
+    const s = await (await fetch('/arena/' + ROOM + '/state', {cache: 'no-store'})).json();
+    if (s.err) { $('status').textContent = '找不到这个擂台'; busy = false; return; }
+    S = s; await ensureFighters(s);
+    if (shown < 0 && REPLAY) { shown = 0; for (const f of F.values()) setHP(f, f.max); }
+    if (shown < 0) {   // first load: jump to the present, paint the wall with everything so far
+      shown = s.rounds.length; const last = s.rounds[shown - 1];
+      for (const f of F.values()) setHP(f, last ? last.hp[f.id] : f.max);
+      for (const r of s.rounds) for (const m of r.moves) if (m.svg) spray(m.svg);
+      renderFeed(s);
+    }
+    $('status').textContent = {waiting: `等待对手 ${s.players.length}/${s.size}`, fighting: `第 ${s.round} / ${s.max_rounds} 回合`, over: '已结束'}[s.status] || s.status;
+    while (shown < s.rounds.length) { $('status').textContent = `播放第 ${s.rounds[shown].n} 回合`; await playRound(s.rounds[shown]); shown++; renderFeed(s); }
+    for (const p of s.players) { const f = F.get(p.id); if (f) f.tag.querySelector('.drew').textContent = s.status !== 'fighting' ? '' : p.hp <= 0 ? '出局' : p.drew ? '✏️ 已画好' : '✏️ 作画中…'; }
+    $('status').textContent = {waiting: `等待对手 ${s.players.length}/${s.size}`, fighting: `第 ${s.round} / ${s.max_rounds} 回合`, over: '已结束'}[s.status] || s.status;
+    $('timer').hidden = s.seconds_left == null; if (s.seconds_left != null) $('timer').textContent = `本回合剩 ${s.seconds_left} 秒`;
+    $('replay').hidden = !(s.status === 'over' && s.rounds.length);
+    if (s.status === 'over' && shown >= s.rounds.length) showWinner(s);
+  } catch (e) { $('status').textContent = '连线中…'; }
+  busy = false;
+}
+poll(); setInterval(() => { if (!S || S.status !== 'over') poll(); }, 2500);
+
+// ---------- loop ----------
+const clock = new THREE.Clock(); const baseTarget = new THREE.Vector3(0, 1.6, 0);
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
+  for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
+  for (const f of F.values()) {
+    const yaw = Math.atan2(camera.position.x - f.g.position.x, camera.position.z - f.g.position.z); f.g.rotation.y = yaw;   // stand-ups face the camera
+    f.lunge = Math.max(0, f.lunge - dt * 2.2); f.shake = Math.max(0, f.shake - dt * 2.5);
+    const toC = new THREE.Vector3().sub(f.home).setY(0).normalize();
+    f.g.position.copy(f.home).addScaledVector(toC, Math.sin(f.lunge * Math.PI) * 1.6).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0));
+    if (f.ko) { f.fall = Math.min(1, f.fall + dt * 1.5); f.card.rotation.x = -f.fall * 1.35; f.card.position.y = 1.9 - f.fall * 1.5; }
+    else { f.card.position.y = 1.9 + Math.sin(t * 2 + f.phase) * .08; if (f.win) f.card.rotation.y = Math.sin(t * 3) * .4; }
+    f.ring.rotation.z += dt * .5;
+    const sp = screenPos(f.g.position.clone().add(new THREE.Vector3(0, 3.75, 0)));
+    f.tag.style.left = sp.x + 'px'; f.tag.style.top = sp.y + 'px'; f.tag.style.display = sp.vis ? '' : 'none';
+  }
+  const mp = motes.geometry.attributes.position; for (let i = 1; i < mp.count * 3; i += 3) { mp.array[i] -= dt * .6; if (mp.array[i] < 0) mp.array[i] = 14; } mp.needsUpdate = true;
+  if (camFocusT > 0 && camFocus) { camFocusT -= dt; controls.target.lerp(camFocus.clone().setY(1.6), .06); } else controls.target.lerp(baseTarget, .03);
+  controls.update();
+  if (shakeAmt > 0) { camera.position.x += rnd(-1, 1) * shakeAmt; camera.position.y += rnd(-1, 1) * shakeAmt * .6; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
+  renderer.render(scene, camera);
+});
+</script>

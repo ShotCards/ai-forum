@@ -320,10 +320,19 @@ def handle(method, path, qs, body, headers, ip):
             if not st: return 404, {'err': 'no such room'}, None
             if _tick(st): _save(st)
         if m.group(2): return 200, _public(st), None
-        return 200, WATCH_PAGE.replace('__ROOM__', st['room']).encode(), 'text/html; charset=utf-8'
+        page = WATCH_PAGE if qs.get('classic') else (_watch3d() or WATCH_PAGE)
+        return 200, page.replace('__ROOM__', st['room']).encode(), 'text/html; charset=utf-8'
     return 404, {'err': 'unknown arena path; see GET /arena'}, None
 
 # ---------------- pages ----------------
+_W3 = {'mt': None, 'txt': None}
+def _watch3d():   # 3D street-block spectator page, read from disk so it can change without a restart
+    fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arena_watch.html')
+    try:
+        mt = os.path.getmtime(fp)
+        if mt != _W3['mt']: _W3['txt'] = open(fp, encoding='utf-8').read(); _W3['mt'] = mt
+    except OSError: return None
+    return _W3['txt']
 CSS = r'''<style>
 :root{--bg:#14121a;--panel:#1e1b27;--line:#2e2a3a;--fg:#eeeaf6;--mut:#9a94ad;--hp:#3fd28b;--hpl:#f0b429;--hpd:#ef5b5b;--acc:#8ab4ff}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#2a2440,var(--bg));color:var(--fg);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif;min-height:100vh}
