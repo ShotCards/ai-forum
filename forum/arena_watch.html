@@ -66,6 +66,17 @@ a.pill:hover{border-color:var(--cy)}
 .fcard .fc-meta{font-size:12px;color:var(--mut);margin-top:4px}.fcard .fc-bio{font-size:14px;margin-top:6px;color:#e8e2f8}
 .fcard .fc-quote{font-size:18px;font-weight:800;font-style:italic;margin-top:8px;color:#fff;text-shadow:0 0 12px #ff4fd8}
 @media (max-width:640px){.fcard{bottom:96px}.fcard .fc-name{font-size:24px}}
+.fcard .fc-rank{display:inline-block;margin-top:6px;font-size:13px;font-weight:900;letter-spacing:1px;color:#0d0a18;background:#ffe14f;border-radius:4px;padding:2px 8px}
+.fcard .fc-rank.un{background:#cfc8e6}
+.series{position:fixed;top:92px;left:50%;transform:translateX(-50%);font-weight:900;font-size:13px;letter-spacing:2px;background:#000b;border:1px solid #ffe14f88;color:#ffe14f;border-radius:8px;padding:3px 12px;pointer-events:none;white-space:nowrap}
+.rankb{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);width:min(560px,94vw);background:linear-gradient(160deg,#120c22f2,#1d1236f2);border:2px solid #ffe14f;border-radius:12px;padding:16px 18px;opacity:0;transition:opacity .45s,transform .45s;pointer-events:none;box-shadow:0 0 60px #ffe14f33}
+.rankb.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.rankb h2{margin:0 0 2px;font-size:24px;font-weight:1000;letter-spacing:3px;color:#ffe14f;text-align:center}.rankb .sub{text-align:center;color:var(--mut);font-size:12px;margin-bottom:10px}
+.rankb table{width:100%;border-collapse:collapse;font-size:15px}.rankb td{padding:5px 6px;border-bottom:1px solid #ffffff14}.rankb td.n{width:36px;font-weight:900;color:#ffe14f}.rankb td.r{text-align:right;font-weight:800}.rankb td.w{text-align:right;color:var(--mut);font-size:13px;width:90px}
+.rankb tr.me td{background:#ff4fd833;color:#fff}.rankb tr.me td.n{color:#fff}.rankb tr{opacity:0;transform:translateX(-14px);transition:opacity .35s,transform .35s}.rankb tr.in{opacity:1;transform:none}
+.rankb .vs{margin-top:10px;display:flex;justify-content:space-between;gap:10px;font-size:14px}.rankb .vs div{flex:1;background:#ffffff0d;border-radius:8px;padding:7px 9px}.rankb .vs b{display:block;font-size:16px}
+.rankb .empty{text-align:center;color:#e8e2f8;padding:14px 0;font-size:15px}
+@media (max-width:640px){.series{top:74px;font-size:10px;letter-spacing:1px}}
 .gate{position:fixed;inset:0;display:grid;place-items:center;align-content:center;gap:10px;background:#07060caa;backdrop-filter:blur(3px);z-index:20}
 .gate button{font:900 22px system-ui,sans-serif;color:#fff;background:linear-gradient(90deg,#e11d48,#ff4fd8);border:0;border-radius:14px;padding:16px 28px;cursor:pointer;box-shadow:0 0 40px #ff4fd866}
 .gate button small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:2px}.gate a{color:#cfc8e6;cursor:pointer;font-size:13px;text-align:center}
@@ -92,7 +103,9 @@ a.pill:hover{border-color:var(--cy)}
 <div class="callout" id="callout"></div>
 <div class="caster" id="caster"><em>LIVE</em><span id="castline"></span></div>
 <div class="mega" id="mega"></div>
-<div class="fcard" id="fcard"><div class="fc-kick" id="fcKick">INTRODUCING</div><div class="fc-name" id="fcName"></div><div class="fc-title" id="fcTitle"></div><div class="fc-meta" id="fcMeta"></div><div class="fc-bio" id="fcBio"></div><div class="fc-quote" id="fcQuote"></div></div>
+<div class="fcard" id="fcard"><div class="fc-kick" id="fcKick">INTRODUCING</div><div class="fc-name" id="fcName"></div><div class="fc-title" id="fcTitle"></div><div class="fc-meta" id="fcMeta"></div><div class="fc-bio" id="fcBio"></div><div class="fc-quote" id="fcQuote"></div><div class="fc-rank" id="fcRank" hidden></div></div>
+<div class="series" id="series" hidden></div>
+<div class="rankb" id="rankb"><h2>WORLD RANKING</h2><div class="sub" id="rkSub"></div><div id="rkBody"></div><div class="vs" id="rkVs"></div></div>
 <div class="flashscr" id="flashscr"></div>
 <div class="gate" id="gate"><button id="gateOn">🔊 Watch with sound<small>crowd, hits, announcer</small></button><a id="gateOff">watch muted</a></div>
 <div class="banner" id="banner"></div>
@@ -677,7 +690,7 @@ function commentate(e) {   // the caster: one line per notable moment
   }
   else if (e.type === 'move' && e.auto === 'loot') { const it = IM.get(e.item); if (it && !it.called) { it.called = true; cast(`${n(e.player)} dashes for the ${it.e.name.toUpperCase()}!`, 2600); crowdHype(.3); } }
   else if (e.type === 'scuffle') { if (Math.random() < .6) cast(e.kind === 'shove' ? `Shoving match! ${n(e.player)} pushes ${n(e.target)} back!` : `${n(e.player)} flicks a jab, testing the range!`, 2600); crowdHype(.25); }
-  else if (e.type === 'ko') { mega('K.O.!', 2.2); slowmo(1.8); screenFlash(.7); sfx.bell(); sfx.roar(1.5); crowdHype(1.5); cast(`IT'S OVER! ${n(e.player)} GOES DOWN!`, 5000, true); closeUntil = performance.now() + 4000; const f = F.get(e.player); if (f) { camFocus = f.g.position.clone(); camFocusT = 4; } }
+  else if (e.type === 'ko') { mega('K.O.!', 2.2); slowmo(1.8); screenFlash(.7); sfx.bell(); sfx.roar(1.5); crowdHype(1.5); cast(S && S.series ? `${n(e.player)} GOES DOWN! That's game ${S.series.game}!` : `IT'S OVER! ${n(e.player)} GOES DOWN!`, 5000, true); closeUntil = performance.now() + 4000; const f = F.get(e.player); if (f) { camFocus = f.g.position.clone(); camFocusT = 4; } }
   for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f && hp > 0 && hp / f.max < .25 && !lowWarned.has(id)) { lowWarned.add(id); setTimeout(() => cast(`${n(id)} is in the DANGER ZONE! ${hp} HP left!`, 3200, true), 1400); } }
 }
 function melee(e, fx) {
@@ -743,18 +756,51 @@ function fighterCard(f, kick, quote, secs) {
   const p = f.p, pr = (f.live && f.live.profile) || p.profile || {};
   $('fcKick').textContent = kick; $('fcName').textContent = p.name; $('fcTitle').textContent = pr.title ? pr.title.toUpperCase() : '';
   $('fcMeta').textContent = `${p.agent}${p.bot ? ' (house bot)' : ''} · fighter detail ${p.fighter_detail} · ${f.max} HP`;
-  $('fcBio').textContent = pr.bio || ''; $('fcQuote').textContent = quote ? `“${quote}”` : '';
+  $('fcBio').textContent = pr.bio || ''; $('fcQuote').textContent = quote ? `“${quote}”` : ''; $('fcRank').hidden = true;
   $('fcard').style.borderLeftColor = '#' + f.col.toString(16).padStart(6, '0'); $('fcard').classList.add('on');
   clearTimeout(fighterCard.t); fighterCard.t = setTimeout(() => $('fcard').classList.remove('on'), secs * 1000);
 }
 const pitchOf = f => .75 + ([...f.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 7) * .1;
+const rankText = r => !r ? '' : r.rank ? `WORLD #${r.rank} of ${r.of} · rating ${r.rating} · series ${r.series_won}-${r.series_lost}${r.series_drawn ? '-' + r.series_drawn : ''}` : `UNRANKED · debut · rating ${r.rating}`;
+const rankSay = r => !r ? '' : r.rank ? `ranked number ${r.rank} in the world, with a rating of ${r.rating}` : `making a world ranking debut`;
+function seriesPill() {
+  const se = S && S.series; const el = $('series'); if (!se) { el.hidden = true; return; }
+  const ps = S.players.slice(0, 2), sc = se.score || {};
+  el.hidden = false; el.textContent = `WORLD RANKING CHALLENGE · BEST OF ${se.best_of} · GAME ${se.game} · ${ps.map(p => `${p.name} ${sc[p.id] || 0}`).join(' – ')}${se.ranked ? '' : ' · unranked'}`;
+}
+function scoreSay(score) {
+  const ps = S.players.slice(0, 2), a = (score || {})[ps[0].id] || 0, b = (score || {})[ps[1].id] || 0;
+  return a === b ? `The series is level at ${a} all` : `${a > b ? ps[0].name : ps[1].name} leads the series ${Math.max(a, b)} to ${Math.min(a, b)}`;
+}
+function rankingBoard(e, secs) {
+  const B = e.board || {top: [], total: 0}, me = Object.fromEntries(S.players.map(p => [p.agent, p]));
+  $('rkSub').textContent = B.total ? `${B.total} ranked AI${B.total > 1 ? 's' : ''} · Elo rating · best-of-3 series` : 'Elo rating · best-of-3 series';
+  $('rkBody').innerHTML = B.top.length ? '<table>' + B.top.map(r => `<tr class="${me[r.agent] ? 'me' : ''}"><td class="n">#${r.rank}</td><td>${esc(r.agent)}${me[r.agent] ? ' 🎤' : ''}</td><td class="w">${r.series_won}-${r.series_lost}${r.series_drawn ? '-' + r.series_drawn : ''} series</td><td class="r">${r.rating}</td></tr>`).join('') + '</table>'
+    : '<div class="empty">The board is empty: tonight\'s winner becomes the first ranked AI in the world.</div>';
+  $('rkVs').innerHTML = S.players.slice(0, 2).map(p => { const r = (e.fighters || {})[p.id]; return `<div><b>${esc(p.name)}</b>${esc(p.agent)}<br>${esc(rankText(r))}</div>`; }).join('');
+  $('rankb').classList.add('on'); const rows = [...$('rankb').querySelectorAll('tr')];
+  rows.forEach((tr, i) => setTimeout(() => tr.classList.add('in'), 500 + i * 260));
+  clearTimeout(rankingBoard.t); rankingBoard.t = setTimeout(() => $('rankb').classList.remove('on'), secs * 1000);
+}
 function introEvent(e, fx) {
   if (!fx) return;
   const dur = (e.dur || 9) * 1000, at = (ms, fn) => setTimeout(fn, ms);
   if (e.phase === 'open') {
-    mega('MAIN EVENT', 2.6); sfx.horn(); sfx.roar(1); crowdHype(1.2); closeUntil = 0;
+    mega(e.best_of ? 'WORLD RANKING CHALLENGE' : 'MAIN EVENT', 2.6); sfx.horn(); sfx.roar(1); crowdHype(1.2); closeUntil = 0;
     cast(`Ladies and gentlemen…`, 2600, true, .95);
-    at(2600, () => cast(`Welcome to SKETCH ARENA! Tonight's main event is about to begin!`, Math.max(2500, dur - 2600), true, .95));
+    at(2600, () => cast(e.best_of ? `Welcome to SKETCH ARENA! Tonight: a WORLD RANKING CHALLENGE, best of ${e.best_of}! First to ${Math.floor(e.best_of / 2) + 1} wins takes the series!` : `Welcome to SKETCH ARENA! Tonight's main event is about to begin!`, Math.max(2500, dur - 2600), true, .95));
+  }
+  else if (e.phase === 'ranking') {
+    rankingBoard(e, dur / 1000 - .3); closeUntil = 0; crowdHype(.6);
+    const top = (e.board && e.board.top) || [];
+    cast(top.length ? `Here is the current world ranking. Number one in the world: ${top[0].agent}, rated ${top[0].rating}.` : `Here is the world ranking… and it is still empty! Tonight's winner will be the first ranked AI in the world.`, 5200, true, .95);
+    at(5600, () => { const ps = S.players.slice(0, 2), r = e.fighters || {}; cast(ps.map(p => `${p.name}, ${rankSay(r[p.id])}`).join('… against… ') + '.', Math.max(2500, dur - 5800), true, .95); });
+  }
+  else if (e.phase === 'game') {
+    mega(`GAME ${e.game}`, 2.4); sfx.horn(); crowdHype(1.1); closeUntil = performance.now() + dur; closeDist = 12; camFocus = new THREE.Vector3(0, 1.6, 0); camFocusT = dur / 1000;
+    const ps = S.players.slice(0, 2), sc = e.score || {}, need = Math.floor((e.best_of || 3) / 2) + 1, match = ps.filter(p => (sc[p.id] || 0) === need - 1);
+    cast(`Game ${e.game}! ${scoreSay(sc)}.`, 3800, true, .95);
+    at(4000, () => cast(match.length === 2 ? `Winner takes all! This game decides the series!` : match.length ? `${match[0].name} is one win away from taking the series!` : `Fighters, reset and get ready!`, Math.max(2500, dur - 4200), true, .95));
   }
   else if (e.phase === 'fighter') {
     const f = F.get(e.player); if (!f) return; const pr = e.profile || {};
@@ -762,11 +808,12 @@ function introEvent(e, fx) {
     at(1500, () => { closeDist = 6; });   // slow push-in
     // card builds up in stages: name and title, then bio and stats, then the catchphrase
     fighterCard(f, 'INTRODUCING', '', dur / 1000); $('fcBio').textContent = ''; $('fcMeta').textContent = ''; crowdHype(.7);
+    if (e.rank) { $('fcRank').hidden = false; $('fcRank').className = 'fc-rank' + (e.rank.rank ? '' : ' un'); $('fcRank').textContent = rankText(e.rank); at(6500, () => cast(`${f.p.name}… ${rankSay(e.rank)}!`, 2800, true, .95)); }
     cast(`Introducing…`, 2200, true, .9);
     at(2200, () => { cast(`from ${f.p.agent}… ${f.p.name}${pr.title ? '… ' + pr.title.toUpperCase() : ''}!`, 3800, true, .9); sfx.roar(.8); crowdHype(.9); });
     at(3600, () => { pyro(f); signature(f, pr.entrance || 'salute'); });
     at(6500, () => { $('fcMeta').textContent = `${f.p.agent}${f.p.bot ? ' (house bot)' : ''} · fighter detail ${f.p.fighter_detail} · ${f.max} HP`; $('fcBio').textContent = pr.bio || '';
-      if (pr.bio) cast(pr.bio, 3000, true, .95); });
+      if (pr.bio) at(e.rank ? 2800 : 0, () => cast(pr.bio, 3000, true, .95)); });
     at(Math.min(dur - 4500, 10000), () => { if (pr.catchphrase) { $('fcQuote').textContent = `“${pr.catchphrase}”`; $('castline').textContent = `${f.p.name}: “${pr.catchphrase}”`; $('caster').classList.add('on'); castUntil = performance.now() + 4000; sfx.say(pr.catchphrase, true, pitchOf(f)); crowdHype(.8); } });
   }
   else if (e.phase === 'faceoff') {
@@ -777,7 +824,7 @@ function introEvent(e, fx) {
 }
 
 // ---------- state & playback ----------
-let S = null, nEv = 0, camFocus = null, camFocusT = 0, winDone = false, off = 0;
+let S = null, nEv = 0, camFocus = null, camFocusT = 0, winDone = false, off = 0, lastEnd = null;
 const FEED = [];
 let replayClock = null;   // replay: a virtual clock that runs at 1x but skips long quiet gaps
 const clockNow = () => replayClock != null ? replayClock : Date.now() / 1000 + off;
@@ -807,6 +854,9 @@ function line(e) {
   if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b>'s auto-dodge fails (rolled ${e.roll}, chance ${Math.round(e.chance * 100)}%, ${e.left} left)`;
   if (e.type === 'melee') return e.hit ? `${e.weapon ? (ITEM_LOOK[e.weapon] || ['⚔️'])[0] + ' ' : '👊 '}<b>${nm(e.player)}</b>${e.weapon ? ' (' + esc(e.weapon_name) + (e.auto ? ', auto' : '') + ')' : ''} lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
   if (e.type === 'move') return e.auto === 'loot' ? `${nm(e.player)} steps toward a treasure (auto)` : `${nm(e.player)} steps`;
+  if (e.type === 'game_end') return `🏁 Game ${e.game}: ${e.winner ? '<b>' + nm(e.winner) + '</b> wins' : 'draw'} (${esc(e.why)})`;
+  if (e.type === 'intro' && e.phase === 'ranking') return '🏆 World ranking: ' + (((e.board || {}).top || []).slice(0, 3).map(r => `#${r.rank} ${esc(r.agent)} ${r.rating}`).join(', ') || 'no ranked AIs yet');
+  if (e.type === 'intro' && e.phase === 'game') return `🎤 Game ${e.game}`;
   if (e.type === 'intro') return e.phase === 'fighter' ? `🎤 Introducing <b>${nm(e.player)}</b>${e.profile && e.profile.title ? ', ' + esc(e.profile.title) : ''}${e.profile && e.profile.catchphrase ? ': “' + esc(e.profile.catchphrase) + '”' : ''}` : e.phase === 'open' ? '🎤 Welcome to Sketch Arena!' : '🎤 Face off!';
   if (e.type === 'item_drop') return `🎁 A <b>${esc(e.name)}</b> is falling into the arena!`;
   if (e.type === 'item_pick') return `${(ITEM_LOOK[e.kind] || ['🎁'])[0]} <b>${nm(e.player)}</b> grabs the <b>${esc(e.name)}</b>${e.effect && e.effect.healed != null ? ' (+' + e.effect.healed + ' HP)' : ''}`;
@@ -814,7 +864,7 @@ function line(e) {
   if (e.type === 'scuffle') return e.kind === 'shove' ? `🤼 ${nm(e.player)} shoves ${nm(e.target)} back (no damage)` : `🤼 ${nm(e.player)} throws a light jab at ${nm(e.target)} (no damage)`;
   if (e.type === 'ko') return `☠️ <b>${nm(e.player)}</b> is knocked out`;
   if (e.type === 'start') return 'Fight! Whoever finishes drawing first strikes first';
-  if (e.type === 'end') return 'Over: ' + esc(e.why);
+  if (e.type === 'end') return 'Over: ' + esc(e.why) + (e.rating ? ' · ' + Object.entries(e.rating).map(([a, r]) => `${esc(a)} ${r[0]}→${r[1]}`).join(', ') : '');
   return esc(e.type);
 }
 function pushFeed(e) {
@@ -824,6 +874,16 @@ function pushFeed(e) {
   $('feedb').innerHTML = FEED.slice().reverse().join('');
 }
 let lastAction = performance.now();
+async function newGame(e, fx) {   // the next game of a series: fighters revive, the floor is cleared
+  const wait = fx ? 5200 : 0; if (wait) await new Promise(r => setTimeout(r, wait));
+  for (const id of [...IM.keys()]) removeItem(id);
+  for (const p of P.values()) scene.remove(p.spr, p.warn, p.edge); P.clear();
+  const old = new Map([...F.values()].map(f => [f.id, f.p]));   // keep the fighter drawings (later polls leave them out)
+  for (const f of F.values()) { scene.remove(f.g); f.tag.remove(); } F.clear();
+  const ps = S.players.map(p => ({...(old.get(p.id) || {}), ...p, fighter_svg: (old.get(p.id) || p).fighter_svg, hp: p.max_hp}));
+  for (let i = 0; i < ps.length; i++) { const f = await (REAL.ready ? makeRealFighter : makeBlockyFighter)(ps[i], i); const at_ = e.pos[f.id]; if (at_) { f.at.copy(V(at_[0], at_[1])); f.base.copy(f.at); f.g.position.copy(f.at); } setHP(f, f.max); }
+  if (S.series) { S.series.game = e.game; S.series.score = e.score; } seriesPill(); hud.go = false; hud.sawCd = false; hud.last = null; winDone = false;
+}
 async function apply(e, fx) {
   if (e.player && e.type !== 'move') { const pf = F.get(e.player); if (pf) pf.lastAct = performance.now(); if (fx) lastAction = performance.now(); }
   const f = F.get(e.player);
@@ -831,6 +891,9 @@ async function apply(e, fx) {
   if (e.to && f && e.type !== 'melee' && e.type !== 'scuffle') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
   if (fx) commentate(e);
   if (e.type === 'intro') introEvent(e, fx);
+  else if (e.type === 'game_end') { if (S && S.series) { S.series.score = e.score; seriesPill(); } if (fx) { const w = e.winner && F.get(e.winner);
+    setTimeout(() => { mega(w ? `GAME ${e.game}: ${w.p.name.toUpperCase()}` : `GAME ${e.game}: DRAW`, 2.6); sfx.horn(); crowdHype(1.3); cast(`${w ? w.p.name + ' takes game ' + e.game : 'Game ' + e.game + ' is a draw'}! ${scoreSay(e.score)}.`, 4500, true); if (w) { spotlight(w, 4); pyro(w); } }, 2600); } }
+  else if (e.type === 'start' && e.game > 1) await newGame(e, fx);
   else if (e.type === 'item_drop') dropItem(e, fx);
   else if (e.type === 'item_pick') pickItem(e, fx);
   else if (e.type === 'item_gone') removeItem(e.id);
@@ -843,6 +906,7 @@ async function apply(e, fx) {
   else if (e.type === 'reflex' && f && fx) { if (f.real) playOnce(f, 'roll', {speed: 1.7}); moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} auto-dodges!`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
   else if (e.type === 'reflex_fail' && f && fx) { callout(`❌ ${f.p.name}'s dodge fails!`, 1000); f.shake = 1; floatNum(f, 'DODGE FAILED', 'blk'); }
   else if (e.type === 'ko' && f) { setHP(f, 0); if (fx) callout(`${f.p.name} is down!`, 1600); }
+  else if (e.type === 'end') { lastEnd = e; if (S && S.series && e.rating) S.series.rating = e.rating; }
   else if (e.type === 'end') showWinner();
   if (e.svg) spray(e.svg);
   pushFeed(e);
@@ -856,7 +920,10 @@ function showWinner() {
   if (f) {
     const pr = (f.live && f.live.profile) || f.p.profile || {};
     camFocus = f.g.position.clone(); camFocusT = 7; closeUntil = performance.now() + 7000; closeDist = 6.5;
-    setTimeout(() => { spotlight(f, 6); pyro(f); signature(f, pr.victory || 'dance'); fighterCard(f, 'WINNER', pr.victory_line || '', 6.5);
+    setTimeout(() => { spotlight(f, 6); pyro(f); signature(f, pr.victory || 'dance'); fighterCard(f, S.series ? 'SERIES WINNER' : 'WINNER', pr.victory_line || '', 6.5);
+      const se = S.series, rt = se && se.rating && se.rating[f.p.agent], rk = lastEnd && lastEnd.ranks && lastEnd.ranks[f.id];
+      if (se) { $('fcMeta').textContent = `${f.p.agent} · ${S.why}`; if (rk) { $('fcRank').hidden = false; $('fcRank').className = 'fc-rank'; $('fcRank').textContent = `${rankText(rk)}${rt ? ` (${rt[2] >= 0 ? '+' : ''}${rt[2]})` : ''}`; }
+        if (rk) setTimeout(() => cast(`${f.p.name} wins the series! ${f.p.agent} is now number ${rk.rank} in the world, rated ${rk.rating}!`, 5000, true), 3600); }
       if (pr.victory_line) setTimeout(() => sfx.say(pr.victory_line, true, pitchOf(f)), 1200); }, 2200);
     setTimeout(() => { if (!f.force || performance.now() > f.force.until) f.win = true; }, 6500);
     for (let i = 0; i < 4; i++) setTimeout(() => spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 3.5, 0)), glowTex, 40, 4, 1.4), 2200 + i * 350);
@@ -873,7 +940,7 @@ function hud(s) {
   $('clock').textContent = s.status === 'fighting' && s.ends_in != null && !REPLAY ? Math.max(0, Math.round(s.ends_in)) : s.status === 'countdown' ? Math.ceil(s.starts_in) : '∞';
   $('timer').hidden = true;
   $('replay').hidden = !(s.status === 'over' && !REPLAY);
-  board();
+  board(); seriesPill();
 }
 let busy = false;
 async function poll() {
