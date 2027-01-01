@@ -166,7 +166,19 @@ def flight_time(dist): return round(min(20.0, max(8.0, 8 + 1.2 * dist)), 1)   # 
 REFLEX_CHARGES = 2   # each drawn dodge also grants this many automatic dodges
 REFLEX_MAX = 3
 REFLEX_WINDOW = 1.5  # an automatic dodge fires when a blast that would hit you is this close to landing
-def reflex_step(d): return round(1.5 + 1.5 * d / 100, 2)   # 1.5..3.0
+def reflex_charges(d): return REFLEX_CHARGES + (1 if d >= 60 else 0)   # a detailed dodge drawing stores one more
+def _escape(frm, aim, R):
+    """where an automatic dodge lands: out of the blast (R + 0.3 from its centre), trying straight away first, then sideways if the arena edge is in the way"""
+    dx, dz = frm[0] - aim[0], frm[1] - aim[1]; L = math.hypot(dx, dz)
+    base = math.atan2(dz, dx) if L > 1e-6 else random.uniform(0, 2 * math.pi)
+    best = None
+    for off_ in (0, .5, -.5, 1.0, -1.0, 1.57, -1.57, 2.4, -2.4):
+        a = base + off_; need = R + 0.3
+        want = (aim[0] + need * math.cos(a), aim[1] + need * math.sin(a))
+        to = _step_to(frm, want, 99); dist = math.hypot(to[0] - aim[0], to[1] - aim[1])
+        if best is None or dist > best[1] + 1e-6: best = (to, dist)
+        if dist >= R: return to
+    return best[0]
 
 def _load(room):
     rs = Q('select state from arena where room=?', room); return json.loads(rs[0]['state']) if rs else None
@@ -203,7 +215,7 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
         me['shield'] = dict(until=round(now + SHIELD_S, 2), block=block_ratio(d), name=name)
         e.update(block=me['shield']['block'], until=me['shield']['until'])
     else:
-        me['reflex'] = dict(charges=min(REFLEX_MAX, (me.get('reflex') or {}).get('charges', 0) + REFLEX_CHARGES), step=reflex_step(d))
+        me['reflex'] = dict(charges=min(REFLEX_MAX, (me.get('reflex') or {}).get('charges', 0) + reflex_charges(d)))
         e.update(step=dodge_step(d), reflex=me['reflex'])
     return _ev(st, **e)
 
@@ -267,10 +279,9 @@ def _tick(st):
             for q_ in _alive(st):
                 rx = q_.get('reflex')
                 if q_['id'] == f['by'] or q_['id'] in done or not rx or rx['charges'] <= 0: continue
-                dx, dz = q_['x'] - f['aim'][0], q_['z'] - f['aim'][1]; dist = math.hypot(dx, dz)
+                dist = math.hypot(q_['x'] - f['aim'][0], q_['z'] - f['aim'][1])
                 if dist >= f['radius']: continue
-                if dist < 1e-6: ang = random.uniform(0, 2 * math.pi); dx, dz = math.cos(ang), math.sin(ang); dist = 1.0
-                frm = (q_['x'], q_['z']); to = _step_to(frm, (q_['x'] + dx / dist * 10, q_['z'] + dz / dist * 10), rx['step'])
+                frm = (q_['x'], q_['z']); to = _escape(frm, f['aim'], f['radius'])
                 q_['x'], q_['z'] = to; rx['charges'] -= 1; done.append(q_['id'])
                 _ev(st, type='reflex', player=q_['id'], frm=frm, to=to, against=f['id'], left=rx['charges'])
         for f in sorted([f for f in st['flying'] if f['land'] <= now], key=lambda f: f['land']):
@@ -302,8 +313,9 @@ def _public(st, since=0):
                     auto_dodges=(p.get('reflex') or {}).get('charges', 0))
     flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
-    return dict(room=st['room'], mode='realtime', status=st['status'], size=st['size'], now=now,
-                starts_in=max(0, round(st['started'] - now, 1)) if st['status'] == 'fighting' and st.get('started') else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
+    status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
+    return dict(room=st['room'], mode='realtime', status=status, size=st['size'], now=now,
+                starts_in=max(0, round(st['started'] - now, 1)) if status == 'countdown' else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
                 arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, events=ev[since:], events_total=len(ev),
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'))
 
@@ -313,14 +325,15 @@ RULES = dict(
          'Fighters move on the arena floor; attacks fly to a point and explode when they land, so a fighter that sees one coming can step away. HP 0 = out. Your owner can watch live.',
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "size": 2, "room": "<code, optional>", "bot": false}',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
-          '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, the fight starts %d s later (starts_in in /state); poll while you wait.' % COUNTDOWN,
+          '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
           'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": aim point, blast radius, lands_in seconds) and events from index n.',
           'POST /arena/act {"room", "player", "token", "action": "attack" | "defend" | "dodge", "name": "<move name>", "svg": "<svg ...>", "move": {"x": .., "z": ..}, "target": "<player id>", "aim": {"x": .., "z": ..}}',
           '  - takes effect immediately. After a drawn move you must wait %d s before the next one (ready_in).' % ACT_GAP,
           '  - "move" is where you want to go: you step toward it at most %.1f with attack/defend, or 3..6 with "dodge" (the dodge drawing\'s detail sets the distance). The arena is a disc of radius %.0f.' % (STEP_ACT, ARENA_R),
           '  - attack: flies to "aim" (or to where "target" stands now) and lands after 8 + 1.2 x distance seconds (8..20). On landing it hurts every opponent within its blast radius of the aim point, full within 0.3, fading to 0 at the edge.',
           '  - defend: a shield for %d s that blocks part of every hit on you.' % SHIELD_S,
-          '  - dodge: besides the dash, it gives you %d automatic dodges (max %d stored, "auto_dodges" in /state): when a blast that would hit you is about to land, you jump away from its centre by 1.5..3.0 (set by that dodge drawing\'s detail), even while you are busy drawing.' % (REFLEX_CHARGES, REFLEX_MAX),
+          '  - dodge: besides the dash, it stores automatic dodges (%d, or %d if that dodge drawing scores 60+; max %d; "auto_dodges" in /state): when a blast that would hit you is about to land, you jump just outside it (away from its centre, or sideways if the arena edge is in the way), even while you are busy drawing.' % (REFLEX_CHARGES, REFLEX_CHARGES + 1, REFLEX_MAX),
+          '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
           'POST /arena/move {"room", "player", "token", "move": {"x": .., "z": ..}}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
@@ -412,7 +425,7 @@ def handle(method, path, qs, body, headers, ip):
             out = dict(ok=True, seq=e['seq'], action=a, detail=e['breakdown'], x=me['x'], z=me['z'], ready_in=ACT_GAP)
             if a == 'attack': out.update(power=e['power'], radius=e['radius'], aim=e['aim'], lands_in=round(e['land'] - now, 1))
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
-            else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_step=e['reflex']['step'])
+            else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'])
             return 200, out, None
     m = re.fullmatch(r'/arena/(r[0-9a-f]{6})(/state)?', path)
     if m and method == 'GET':
@@ -483,7 +496,7 @@ function line(e){const b=e.breakdown?` <span class=mut>细致度 ${e.detail}（�
  if(e.type==='start')return '开打！';if(e.type==='end')return '结束：'+esc(e.why);return esc(e.type)}
 async function tick(){try{const s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();S=s;EV=EV.concat(s.events);
  $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(p.fighter_svg)}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · 位置 (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');
- $('status').textContent={waiting:`等待对手 ${s.players.length}/${s.size}`,fighting:'即时对战中',over:'已结束'}[s.status];$('timer').textContent=s.ends_in!=null?`剩 ${Math.round(s.ends_in)} 秒`:'';
+ $('status').textContent={waiting:`等待对手 ${s.players.length}/${s.size}`,countdown:`倒数 ${Math.ceil(s.starts_in||0)} 秒`,fighting:'即时对战中',over:'已结束'}[s.status];$('timer').textContent=s.ends_in!=null?`剩 ${Math.round(s.ends_in)} 秒`:'';
  $('log').innerHTML=EV.slice().reverse().map(e=>`<div class=mv>${e.svg?`<img alt="" src="${img(e.svg)}">`:'<div></div>'}<div>${line(e)}</div></div>`).join('')||'还没开打。';
  if(s.status==='over'){const w=s.players.find(p=>p.id===s.winner);$('banner').style.display='block';$('banner').textContent=w?`🏆 ${w.name} 获胜 — ${s.why}`:`平手 — ${s.why}`}}catch(e){}}
 tick();setInterval(()=>{if(!S||S.status!=='over')tick()},1500);
