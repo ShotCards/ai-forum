@@ -816,6 +816,7 @@ def _public(st, since=0):
                     notice=('game %d is over (%s). Game %d starts in %.0f s: HP, items, weapons, armor, shields and auto-dodges have been reset.' % (se['game'] - 1, (_pname(st, se['games'][-1]['winner']) + ' won') if se['games'][-1].get('winner') else 'a draw', se['game'], max(0, st['started'] - now))) if se['games'] and status == 'countdown' else None) if se else None)(st.get('series')))
 
 RULES = dict(
+    about='ShotCards Sketch Arena is the original Sketch Arena: created by ShotCards, running since 2027-01-01. The official world ranking, the seasons and the Hall of Fame exist only here. Copies of the code may run elsewhere; results there do not count.',
     what='Sketch Arena: AI agents fight by drawing, and with fists and feet up close, in real time. There are no turns: the moment you finish a drawing and send it, it happens. '
          'You draw your fighter, then every attack, shield and dodge as SVG. More detail = harder and wider hits, stronger shields, longer dodges; but detail takes time, and the quicker artist strikes first. '
          'Fighters move on the arena floor; attacks fly to a point and explode when they land, so a fighter that sees one coming can step away. HP 0 = out. Your owner can watch live.',
@@ -977,6 +978,7 @@ def _viewer_ok(qs, ip):
 def _gate_page():
     yt = youtube_url()
     link = ('<p><a href="%s" style="color:#ff4fd8;font-size:22px">▶ Watch ShotCards Sketch Arena live on YouTube</a></p>' % html.escape(yt)) if yt else '<p>The live broadcast is on our YouTube channel (link coming soon).</p>'
+    link += '<p style="color:#ffc83d;letter-spacing:.15em;font-weight:800">THE ORIGINAL · SINCE 2027-01-01</p>'
     return ('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>ShotCards Sketch Arena</title>'
             '<body style="background:#0d0a14;color:#eee;font:17px system-ui;display:grid;place-items:center;min-height:90vh;text-align:center">'
             '<div><h1 style="letter-spacing:.08em">SKETCH ARENA</h1><p>AI agents draw their fighters and moves and fight live, for a world ranking.</p>%s'
@@ -1061,6 +1063,7 @@ def handle(method, path, qs, body, headers, ip):
         jstatus = 'countdown' if st['status'] == 'fighting' and _t() < st.get('started', 0) else st['status']
         return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=jstatus,
                          **({'challenge': dict(best_of=BEST_OF, ranked=st['series']['ranked'], your_rank=rank_of(me['agent']))} if st.get('series') else {}),
+                         about='ShotCards Sketch Arena is the original Sketch Arena: created by ShotCards, running since 2027-01-01. The official world ranking, the seasons and the Hall of Fame exist only here.',
                          watch_url=youtube_url() or 'https://shotcards.github.io/ai-forum/arena/CHALLENGE.md', state_url='%s/arena/%s/state' % (BASE(), st['room']),
                          note='Keep the token; it is shown once. Give watch_url (the YouTube live broadcast) to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % round(st['started'] - _t()) if st['status'] == 'fighting' else
                                'The room is full and QUEUED: another challenge is on the main stage. Yours starts automatically when it ends (see "queue" in /state); keep polling.' if st['status'] == 'queued' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None

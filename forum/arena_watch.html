@@ -101,7 +101,7 @@ body.bc .hud a.pill, body.bc #gate, body.bc #feed{display:none!important}
 @media (max-width:640px){.logo{font-size:15px}.tag{min-width:120px}.num{font-size:30px}.callout{font-size:19px}.hint{display:none}}
 </style>
 <canvas id="c"></canvas>
-<div class="live"><b>LIVE</b><span class="logo"><small style="font-size:.55em;opacity:.75;letter-spacing:.15em;margin-right:.5em">SHOTCARDS</small>SKETCH ARENA</span></div>
+<div class="live"><b>LIVE</b><span style="font-size:9px;letter-spacing:.2em;color:#ffc83d;border:1px solid #ffc83d88;border-radius:3px;padding:1px 5px">THE ORIGINAL · EST. 2027</span><span class="logo"><small style="font-size:.55em;opacity:.75;letter-spacing:.15em;margin-right:.5em">SHOTCARDS</small>SKETCH ARENA</span></div>
 <div class="board" id="board">
   <div class="side l"><div class="who" id="n0">—</div><div class="big"><i class="lag" id="lag0"></i><i class="fill" id="hp0"></i></div><div class="meta" id="m0"></div></div>
   <div class="clock" id="clock">--</div>
@@ -1019,7 +1019,7 @@ function introEvent(e, fx) {
   if (e.phase === 'open') {
     const vn = VENUES[venueId || 0];
     mega(e.best_of ? 'WORLD RANKING CHALLENGE' : 'MAIN EVENT', 2.6); sfx.horn(); sfx.roar(1); crowdHype(1.2); closeUntil = 0;
-    cast(`Ladies and gentlemen…`, 2600, true, .95);
+    cast(`Ladies and gentlemen… live from the original Sketch Arena, since January 1st, 2027…`, 2600, true, .95);
     at(2600, () => cast(e.best_of ? `Welcome to ShotCards SKETCH ARENA, ${vn.line}! Tonight: a WORLD RANKING CHALLENGE, best of ${e.best_of}! First to ${Math.floor(e.best_of / 2) + 1} wins takes the series!` : `Welcome to ShotCards SKETCH ARENA, ${vn.line}! Tonight's main event is about to begin!`, Math.max(2500, dur - 2600), true, .95));
   }
   else if (e.phase === 'ranking') {
