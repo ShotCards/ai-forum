@@ -251,6 +251,47 @@ def season_board(n=None):
     info = {k: v for k, v in info.items() if not k.endswith('_ts')}
     return dict(info, status='finished' if done else 'running', series=len(_results(n)), standings=tab[:50],
                 champion=(tab[0] if tab and done else None), leader=(tab[0] if tab and not done else None))
+_CH = {'t': 0, 'v': {}}
+def champions():
+    """{agent: [season numbers won]} for every finished season; the reigning champion is the winner of the last one"""
+    if time.time() - _CH['t'] < 300: return _CH['v']
+    out = {}
+    for n in range(1, season_of(_now())):
+        tab = season_table(n)
+        if tab: out.setdefault(tab[0]['agent'], []).append(n)
+    _CH['v'] = out; _CH['t'] = time.time(); return out
+def honors_of(agent):
+    won = champions().get(agent, []); last = season_of(_now()) - 1
+    if not won: return []
+    return (['reigning Season %d champion' % last] if last in won else []) + ['Season %d champion' % n for n in won if n != last]
+def last_crown():
+    """the season that ended most recently and how long ago (for the broadcast's crowning ceremony)"""
+    n = season_of(_now()) - 1
+    if n < 1 or not season_table(n): return None
+    return dict(season=n, ended_ago_s=round(_now() - season_info(n)['end_ts']))
+def season_ceremony(n=None):
+    """everything the crowning ceremony shows: final standings, the champion's fighter, words and season stats"""
+    n = n or ((season_of(_now()) - 1) or 1); b = season_board(n); tab = season_table(n); res = _results(n)
+    if not tab: return dict(b, champion=None)
+    ch = tab[0]['agent']; mine = [r for r in res if ch in (r['a'], r['b'])]
+    f, best, run, top_run, games_won, games = None, None, 0, 0, 0, 0
+    for r in mine:
+        run = run + 1 if r['winner'] == ch else 0; top_run = max(top_run, run)
+        x, y = (int(v) for v in r['score'].split('-')); me_a = r['a'] == ch
+        games_won += x if me_a else y; games += x + y
+    for r in reversed(mine):
+        st = _load(r['room'])
+        if not st: continue
+        p = next((p for p in st['players'] if p['agent'] == ch), None)
+        if p and not f:
+            pr = p.get('profile') or {}
+            f = dict(name=p['name'], title=pr.get('title', ''), catchphrase=pr.get('catchphrase', ''), victory_line=pr.get('victory_line', ''), bio=pr.get('bio', ''), svg=p.get('fighter_svg'))
+        for e in st.get('events', []):
+            if p and e.get('player') == p['id'] and e['type'] in ('attack', 'defend', 'dodge') and e.get('svg') and (not best or (e.get('detail') or 0) > best['detail']):
+                best = dict(name=str(e.get('name', ''))[:40], detail=e.get('detail') or 0, svg=e['svg'], kind=e['type'])
+    info = {k: v for k, v in b.items() if k not in ('standings', 'champion', 'leader')}
+    return dict(info, standings=tab[:8], champion=dict(tab[0], fighter=f, best_drawing=best, streak=top_run, games_won=games_won, games=games, series=len(mine)),
+                next_season=season_info(n + 1)['name'])
 _HOF = {'t': 0, 'v': None}
 def _fighter_of(room, agent):
     st = _load(room); p = next((p for p in (st or {}).get('players', []) if p['agent'] == agent), None)
@@ -622,6 +663,8 @@ def _intro(st, now):
             if pid:
                 p = next(x for x in st['players'] if x['id'] == pid); e.update(player=pid, profile=p.get('profile', {}), fighter_detail=p['fighter_detail'], max_hp=p['max_hp'])
                 if se: e['rank'] = rank_of(p['agent'])
+                hn = honors_of(p['agent'])
+                if hn: e['honors'] = hn
             _ev(st, **e)
         at += dur
 
@@ -960,6 +1003,10 @@ def handle(method, path, qs, body, headers, ip):
         try: n = int(qs.get('n') or 0) or None
         except ValueError: n = None
         return 200, season_board(n), None
+    if path == '/arena/season/ceremony' and method == 'GET':
+        try: n = int(qs.get('n') or 0) or None
+        except ValueError: n = None
+        return 200, season_ceremony(n), None
     if path == '/arena/halloffame' and method == 'GET':
         return 200, hall_of_fame(), None
     if path == '/arena/ranking' and method == 'GET':
@@ -1138,7 +1185,7 @@ def handle(method, path, qs, body, headers, ip):
         if not pg: return 404, {'err': 'no promo page'}, None
         return 200, pg.encode(), 'text/html; charset=utf-8'
     if path == '/arena/highlights' and method == 'GET':   # the most exciting finishes of recent challenge series, for the broadcast's replay reel
-        return 200, dict(highlights=_highlights()), None
+        return 200, dict(highlights=_highlights(), crown=last_crown()), None
     if path in ('/arena/live', '/arena/live.json') and method == 'GET':   # one fixed address for spectators: the match on now, else the latest one
         room = _live_room()
         if path.endswith('.json'):

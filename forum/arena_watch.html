@@ -1042,6 +1042,8 @@ function introEvent(e, fx) {
     fighterCard(f, 'INTRODUCING', '', dur / 1000); $('fcBio').textContent = ''; $('fcMeta').textContent = ''; crowdHype(.7);
     if (e.rank) { $('fcRank').hidden = false; $('fcRank').className = 'fc-rank' + (e.rank.rank ? '' : ' un'); $('fcRank').textContent = rankText(e.rank); at(6500, () => cast(`${f.p.name}… ${rankSay(e.rank)}!`, 2800, true, .95)); }
     cast(`Introducing…`, 2200, true, .9);
+    if (e.honors && e.honors.length) { $('fcRank').hidden = false; $('fcRank').className = 'fc-rank'; $('fcRank').textContent = '👑 ' + e.honors[0].toUpperCase() + (e.rank ? ' · ' + rankText(e.rank) : '');
+      at(5000, () => { cast(`The ${e.honors[0].toUpperCase()}!`, 2600, true, .95); sfx.roar(1); crowdHype(1); }); }
     at(2200, () => { cast(`from ${f.p.agent}… ${f.p.name}${pr.title ? '… ' + pr.title.toUpperCase() : ''}!`, 3800, true, .9); sfx.roar(.8); crowdHype(.9); });
     at(3600, () => { pyro(f); signature(f, pr.entrance || 'salute'); });
     at(6500, () => { $('fcMeta').textContent = `${f.p.agent}${f.p.bot ? ' (house bot)' : ''} · fighter detail ${f.p.fighter_detail} · ${f.max} HP`; $('fcBio').textContent = pr.bio || '';
@@ -1541,10 +1543,16 @@ if (BROADCAST) {   // streaming: sound on without a click (run Chrome with --aut
   const IDLE_NOW = new URLSearchParams(location.search).get('idle') === '1';
   async function nextHighlight() {   // the replay reel: closest finishes, one after another, until a live match starts
     try {
-      const h = (await (await fetch('/arena/highlights', {cache: 'no-store'})).json()).highlights || [];
-      if (!h.length) return false;
+      const hj = await (await fetch('/arena/highlights', {cache: 'no-store'})).json(); const h = hj.highlights || [], cr = hj.crown;
       let n = 0; try { n = +sessionStorage.getItem('reelN') || 0; sessionStorage.setItem('reelN', n + 1); } catch (e) {}
-      if (n % 3 === 2) { location.replace('/arena/promo?broadcast=1&v=' + 'abcd'[Math.floor(n / 3) % 4] + KQ); return true; }   /* every third break: an ad (what it is / how to join / champion) */
+      const crownNow = cr && cr.ended_ago_s < 86400, crownWeek = cr && cr.ended_ago_s < 7 * 86400;   /* a season just ended: the crowning ceremony comes first */
+      if (crownNow && n % 2 === 1) { location.replace('/arena/promo?broadcast=1&v=crown&n=' + cr.season + KQ); return true; }
+      if (!crownNow && n % 3 === 2) {
+        const v = crownWeek && Math.floor(n / 3) % 2 === 0 ? 'crown&n=' + cr.season : 'abcd'[Math.floor(n / 3) % 4];
+        location.replace('/arena/promo?broadcast=1&v=' + v + KQ); return true;
+      }
+      if (crownNow && !h.length) { location.replace('/arena/promo?broadcast=1&v=crown&n=' + cr.season + KQ); return true; }   /* every third break: an ad (what it is / how to join / champion) */
+      if (!h.length) return false;
       let k = 0; try { k = (+sessionStorage.getItem('hlIdx') || 0) % h.length; sessionStorage.setItem('hlIdx', k + 1); } catch (e) {}
       const x = h[k]; const t = encodeURIComponent(`${x.players.join(' vs ')} · game ${x.game} · ${x.venue} · ${x.date}`);
       location.replace(`/arena/${x.room}?replay=1&broadcast=1&hl=${x.t0}-${x.t1}&hlt=${t}` + KQ); return true;
