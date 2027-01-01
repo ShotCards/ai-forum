@@ -121,6 +121,7 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const ROOM = '__ROOM__';
+const LIVE = false;   // true on the fixed /arena/live address: follow the next match automatically
 const sentErr = new Set();
 function report(msg, stack) {   // send page errors to the forum (deduplicated) so browser-specific problems can be fixed
   const k = String(msg).slice(0, 200); if (sentErr.has(k) || sentErr.size > 20) return; sentErr.add(k);
@@ -1432,4 +1433,17 @@ const safeFrame = (dt) => {
 renderer.setAnimationLoop(() => safeFrame());   // NOT safeFrame directly: three passes a timestamp in ms, which would be taken as the time step
 if (window.__noDirector) setInterval(() => safeFrame(.5), 500);   // test hook: keep animating under headless virtual time (big steps, few frames)
 
+
+if (LIVE) {   // fixed address: when this match is over and a newer one is on, switch to it (after the winner ceremony)
+  let overAt = 0;
+  setInterval(async () => {
+    try {
+      if (!S || S.status !== 'over') { overAt = 0; return; }
+      if (!overAt) overAt = Date.now();
+      if (Date.now() - overAt < 25000) return;
+      const j = await (await fetch('/arena/live.json', {cache: 'no-store'})).json();
+      if (j.room && j.room !== ROOM) location.reload();
+    } catch (e) {}
+  }, 5000);
+}
 </script>

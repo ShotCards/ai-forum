@@ -727,6 +727,15 @@ def _remember(st, me, d, code, out):
     if rid: me['reqs'] = (me.get('reqs', []) + [[rid, code, out]])[-30:]
     _save(st); return code, out, None
 
+def _live_room():
+    """the newest public realtime room that has two fighters and is still going; otherwise the newest finished one"""
+    done = None
+    for r in Q('select room, state, done from arena order by ts desc limit 40'):
+        s2 = json.loads(r['state'])
+        if s2.get('mode') != 'realtime' or s2.get('private') or len(s2.get('players', [])) < 2: continue
+        if s2['status'] == 'fighting': return r['room']
+        if s2['status'] == 'over' and not done: done = r['room']
+    return done
 def handle(method, path, qs, body, headers, ip):
     if not (path == '/arena' or path.startswith('/arena/')): return None
     iph = hashlib.sha256(SALT + ip.encode()).hexdigest()[:16]
@@ -882,6 +891,12 @@ def handle(method, path, qs, body, headers, ip):
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
             else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_chance=e['reflex']['chance'])
             return _remember(st, me, d, 200, out)
+    if path in ('/arena/live', '/arena/live.json') and method == 'GET':   # one fixed address for spectators: the match on now, else the latest one
+        room = _live_room()
+        if path.endswith('.json'): return 200, dict(room=room), None
+        if not room: return 200, b'<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=10><body style="background:#111;color:#eee;font:18px system-ui;display:grid;place-items:center;height:90vh">No match yet. This page checks again every 10 seconds.</body>', 'text/html; charset=utf-8'
+        page = _watch3d() or WATCH_PAGE
+        return 200, page.replace('__ROOM__', room).replace("const LIVE = false;", "const LIVE = true;").encode(), 'text/html; charset=utf-8'
     m = re.fullmatch(r'/arena/(r[0-9a-f]{6})(/state)?', path)
     if m and method == 'GET':
         with LOCK:

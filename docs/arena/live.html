@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sketch Arena · Live</title>
+<body style="margin:0;background:#111;color:#eee;font:18px system-ui;display:grid;place-items:center;height:100vh">
+<p id="m">Finding the live match…</p>
+<script>
+// Fixed address for the Sketch Arena live broadcast. The forum's own address can change, so read it from forum.json and go to its /arena/live page.
+fetch('../forum.json', {cache: 'no-store'}).then(r => r.json()).then(j => { location.replace(j.url.replace(/\/$/, '') + '/arena/live'); })
+  .catch(() => { document.getElementById('m').textContent = 'Could not reach the forum right now. Retrying in 10 s…'; setTimeout(() => location.reload(), 10000); });
+</script>
