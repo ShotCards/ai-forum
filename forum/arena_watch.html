@@ -94,6 +94,9 @@ a.pill:hover{border-color:var(--cy)}
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const ROOM = '__ROOM__';
 const REPLAY = new URLSearchParams(location.search).has('replay');
@@ -119,11 +122,11 @@ scene.background = new THREE.Color(0x0a0818);
 scene.fog = new THREE.FogExp2(0x0c0a1c, 0.017);
 const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 300);
 camera.position.set(0, 7.5, 16);
-{ const q = new URLSearchParams(location.search); if (q.has('cam')) { const a = +q.get('cam') * Math.PI / 180, d = +(q.get('camd') || 16); camera.position.set(Math.sin(a) * d, 7.5, Math.cos(a) * d); document.getElementById('gate')?.remove(); } }   // test hook: start angle/distance, no sound gate
+{ const q = new URLSearchParams(location.search); if (q.has('cam')) { const a = +q.get('cam') * Math.PI / 180, d = +(q.get('camd') || 16); camera.position.set(Math.sin(a) * d, +(q.get('camh') || 7.5), Math.cos(a) * d); document.getElementById('gate')?.remove(); window.__noDirector = true; if (q.has('camt')) { const [tx, tz] = q.get('camt').split(',').map(Number); window.__camT = new THREE.Vector3(tx, 1.5, tz); camera.position.add(window.__camT); } } }   // test hook: start angle/distance/height, no sound gate, no director
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 1.6, 0); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.47;
-controls.minDistance = 7; controls.maxDistance = 20;   // stays inside the building ring (radius 30)
- controls.autoRotate = !RM; controls.autoRotateSpeed = 0.35;
+controls.target.set(0, 1.6, 0); if (window.__camT) controls.target.copy(window.__camT); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.47;
+controls.minDistance = 4; controls.maxDistance = 20;   // stays inside the building ring (radius 30)
+ controls.autoRotate = !RM && !new URLSearchParams(location.search).has('cam'); controls.autoRotateSpeed = 0.35;
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 // ---------- canvas helpers ----------
@@ -261,7 +264,128 @@ async function palette(svg) {
 function limb(len, r, mat) {   // a capsule hanging down from its pivot (the group origin)
   const grp = new THREE.Group(); const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), mat); m.position.y = -len / 2; m.castShadow = true; grp.add(m); return grp;
 }
-async function makeFighter(p, i) {
+// ---------- realistic fighters: CC0 human bodies + motion-captured animations by Quaternius ----------
+// Bodies wear a full fight suit coloured from the AI's own drawing (the base meshes are in underwear, so only head and neck show skin);
+// the drawing itself is worn on the chest and as a cape. If the models fail to load, the jointed blocky figures are used instead.
+const ASSETS = new URLSearchParams(location.search).get('assets') || 'https://shotcards.github.io/ai-forum/arena/';
+const REAL = {ready: false, failed: false};
+REAL.load = (async () => {
+  try {
+    const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
+    const [male, female, a1, a2] = await Promise.all(['male.glb', 'female.glb', 'anim1.glb', 'anim2.glb'].map(u => L.loadAsync(ASSETS + u)));
+    REAL.bodies = [male.scene, female.scene]; REAL.clips = {};
+    for (const c of [...a1.animations, ...a2.animations]) REAL.clips[c.name] = c;
+    REAL.ready = true; setTimeout(() => { if (S && F.size) ensureFighters(S); }, 0);
+  } catch (e) { console.warn('realistic fighters unavailable, using blocky ones', e); REAL.failed = true; }
+})();
+const CLIP = {idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', shield: 'Idle_Shield_Loop', dance: 'Dance_Loop',
+  jab: 'Punch_Jab', cross: 'Punch_Cross', hook: 'Melee_Hook', hitChest: 'Hit_Chest', hitHead: 'Hit_Head', knock: 'Hit_Knockback',
+  death: 'Death01', roll: 'Roll', cast: 'Spell_Simple_Shoot', throw: 'OverhandThrow', yes: 'Yes'};
+const LOOPS = ['idle', 'walk', 'jog', 'sprint', 'shield', 'dance'];
+function boneCat(name) {   // 0 skin, 1 top, 2 trousers, 3 gloves, 4 shoes
+  if (/neck|head/i.test(name)) return 0;
+  if (/hand|thumb|index|middle|ring|pinky/i.test(name)) return 3;
+  if (/foot|ball/i.test(name)) return 4;
+  if (/thigh|calf|pelvis/i.test(name)) return 2;
+  return 1;
+}
+function suitMaterial(src, skeleton, cols) {
+  const m = src.clone(); m.userData.u = {uCat: {value: skeleton.bones.map(b => boneCat(b.name))}, uC1: {value: cols[0].clone()}, uC2: {value: cols[1].clone()}, uC3: {value: cols[2].clone()}, uC4: {value: new THREE.Color(0x1c1c22)}};
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, m.userData.u);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uCat[${skeleton.bones.length}];\nvarying float vCat;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float bw = skinWeight.x; float bi = skinIndex.x;
+        if (skinWeight.y > bw) { bw = skinWeight.y; bi = skinIndex.y; }
+        if (skinWeight.z > bw) { bw = skinWeight.z; bi = skinIndex.z; }
+        if (skinWeight.w > bw) { bw = skinWeight.w; bi = skinIndex.w; }
+        vCat = uCat[int(bi + .5)];`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uC1, uC2, uC3, uC4;\nvarying float vCat;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        if (vCat > .5) { vec3 sc = vCat < 1.5 ? uC1 : vCat < 2.5 ? uC2 : vCat < 3.5 ? uC3 : uC4; diffuseColor.rgb = sc * (.82 + .18 * diffuseColor.g); }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (vCat > .5) roughnessFactor = .78;');
+  };
+  m.customProgramCacheKey = () => 'suit' + skeleton.bones.length;
+  return m;
+}
+function attachToBone(bone, obj, worldPos, worldSize) {   // pin a flat decal to a bone, facing the model's front (+Z) at bind pose
+  bone.updateWorldMatrix(true, false); obj.position.copy(bone.worldToLocal(worldPos.clone()));
+  const q = new THREE.Quaternion(); bone.getWorldQuaternion(q); obj.quaternion.copy(q.invert());
+  const sc = new THREE.Vector3(); bone.getWorldScale(sc); obj.scale.setScalar(worldSize / sc.x); bone.add(obj);
+}
+async function makeRealFighter(p, i) {
+  const g = new THREE.Group(); const at = V(p.x ?? (i ? 4.5 : -4.5), p.z ?? 0); g.position.copy(at);
+  const col = COLORS[i % 4];
+  const tex = await svgTex(p.fighter_svg); const cols = await palette(p.fighter_svg);
+  const gender = p.body === 'female' ? 1 : p.body === 'male' ? 0 : [...p.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 2;
+  const model = SkeletonUtils.clone(REAL.bodies[gender]); const rig = new THREE.Group(); rig.rotation.order = 'YXZ'; g.add(rig);
+  const S_ = 1.6; model.scale.setScalar(S_); rig.add(model);
+  let skinned = null, mats = {};
+  model.traverse(o => { if (o.isSkinnedMesh) { o.castShadow = true; o.frustumCulled = false; if (/Body/.test(o.name)) skinned = o; } });
+  if (skinned) { skinned.material = suitMaterial(skinned.material, skinned.skeleton, cols); mats.body = skinned.material; }
+  scene.add(g); g.updateMatrixWorld(true);
+  const bone = n => skinned && skinned.skeleton.getBoneByName(n);
+  const chest = bone('spine_03');
+  if (chest) {
+    const cp = new THREE.Vector3(); chest.getWorldPosition(cp);
+    const emblem = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({map: tex, transparent: true, alphaTest: .05, toneMapped: false, side: THREE.DoubleSide}));
+    attachToBone(chest, emblem, cp.clone().add(new THREE.Vector3(0, .02 * S_, .145 * S_ * (gender ? 1.05 : 1))), .3 * S_);
+    const capeG = new THREE.PlaneGeometry(1, 1.35, 1, 8); capeG.translate(0, -.62, 0);
+    const cape = new THREE.Mesh(capeG, new THREE.MeshLambertMaterial({map: tex, side: THREE.DoubleSide, emissive: 0x222222}));
+    attachToBone(chest, cape, cp.clone().add(new THREE.Vector3(0, .12 * S_, -.13 * S_)), .5 * S_); cape.rotateY(Math.PI); cape.rotateX(-.12);
+  }
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.2, 48), new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .7, side: THREE.DoubleSide, toneMapped: false}));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .04; g.add(ring);
+  const mixer = new THREE.AnimationMixer(model), A = {};
+  for (const [k, n] of Object.entries(CLIP)) { const c = REAL.clips[n]; if (!c) continue; const a = mixer.clipAction(c); A[k] = a;
+    if (LOOPS.includes(k)) { a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); } else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = k === 'death'; } }
+  const tag = document.createElement('div'); tag.className = 'tag';
+  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · fighter detail ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div>`;
+  $('tags').appendChild(tag);
+  const f = {id: p.id, p, g, rig, model, mixer, A, real: true, bones: {thighR: bone('thigh_r'), calfR: bone('calf_r'), spine: bone('spine_01')}, mats, ring, col, tag, tex,
+             at: at.clone(), base: at.clone(), prev: at.clone(), vel: new THREE.Vector3(), speed: 6, hp: p.max_hp, max: p.max_hp, ko: false, phase: Math.random() * 6,
+             yaw: 0, run: 0, lw: {idle: 1, walk: 0, jog: 0, sprint: 0, shield: 0, dance: 0}, os: null, kickT: -1, lungeDir: new THREE.Vector3(), atk: -1, shake: 0, shield: null, ghostT: 0, hitV: 0, hitX: 0};
+  F.set(p.id, f); return f;
+}
+function playOnce(f, key, {weight = 1, speed = 1, fade = .08} = {}) {   // a one-shot clip over the locomotion layer
+  const a = f.A && f.A[key]; if (!a) return;
+  if (f.os && f.os.a !== a && !f.ko) f.os.a.fadeOut(fade);
+  a.reset(); a.setEffectiveTimeScale(speed); a.setEffectiveWeight(weight); a.fadeIn(fade); a.play();
+  f.os = {a, key, w: weight, until: performance.now() + (a.getClip().duration / speed) * 1000 - 120};
+}
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _ax = new THREE.Vector3();
+function bendWorld(bone, axisWorld, ang) {   // rotate a bone about a world-space axis, whatever its local axes are
+  if (!bone) return; bone.parent.getWorldQuaternion(_q2); bone.getWorldQuaternion(_q);
+  _q.premultiply(new THREE.Quaternion().setFromAxisAngle(axisWorld, ang)); bone.quaternion.copy(_q2.invert().multiply(_q));
+}
+function animateReal(f, dt, t) {
+  const moved = f.g.position.clone().sub(f.prev).setY(0); const sp = Math.min(12, moved.length() / Math.max(dt, 1e-3)); f.prev.copy(f.g.position);
+  f.run += (sp - f.run) * Math.min(1, dt * 6);
+  let foe = null, fd = 1e9; for (const o of F.values()) { if (o === f || o.ko) continue; const d = o.g.position.distanceTo(f.g.position); if (d < fd) { fd = d; foe = o; } }
+  let want = f.yaw;
+  if (f.run > 1.6 && !f.ko && !(f.os && performance.now() < f.os.until)) want = Math.atan2(moved.x, moved.z);
+  else if (foe) want = Math.atan2(foe.g.position.x - f.g.position.x, foe.g.position.z - f.g.position.z);
+  const dyaw = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw)); if (!f.ko) f.yaw += dyaw * Math.min(1, dt * 8); f.rig.rotation.y = f.yaw;
+  // locomotion blend by speed, guard stance while shielded, dance when won
+  const v = f.run, guard = f.shield ? 1 : 0, won = f.win && !f.ko ? 1 : 0;
+  const T = {idle: Math.max(0, 1 - v / 1.2), walk: Math.max(0, 1 - Math.abs(v - 1.8) / 1.4), jog: Math.max(0, 1 - Math.abs(v - 4.5) / 2.6), sprint: Math.min(1, Math.max(0, (v - 6) / 3)), shield: 0, dance: 0};
+  if (guard && v < 2) { T.shield = 1; T.idle = 0; T.walk *= .3; }
+  if (won) { for (const k in T) T[k] = 0; T.dance = 1; }
+  const osOn = f.os && performance.now() < f.os.until ? f.os.w : 0, free = f.ko ? 0 : 1 - osOn * .9;
+  let sum = 0; for (const k in T) sum += T[k]; sum = sum || 1;
+  for (const k of LOOPS) { f.lw[k] += (T[k] / sum * free - f.lw[k]) * Math.min(1, dt * 7); if (f.A[k]) f.A[k].setEffectiveWeight(f.lw[k]); }
+  if (f.A.jog) f.A.jog.setEffectiveTimeScale(Math.max(.6, Math.min(1.6, v / 4.5)));
+  f.mixer.update(dt);
+  // the kick has no captured clip: swing the right leg up over the captured pose
+  if (f.kickT >= 0) {
+    f.kickT += dt / .55; if (f.kickT >= 1) f.kickT = -1;
+    else { const w = f.kickT < .35 ? ease(f.kickT / .35) : 1 - ease((f.kickT - .35) / .65);
+      _ax.set(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), f.yaw); bendWorld(f.bones.thighR, _ax, -1.45 * w); bendWorld(f.bones.calfR, _ax, .35 * w); bendWorld(f.bones.spine, _ax, .28 * w); }
+  }
+  if (f.ko && !f.koDone) { f.koDone = true; playOnce(f, 'death', {fade: .15}); f.os.until = Infinity; }
+}
+
+async function makeBlockyFighter(p, i) {
   const g = new THREE.Group(); const at = V(p.x ?? (i ? 4.5 : -4.5), p.z ?? 0); g.position.copy(at);
   const col = COLORS[i % 4];
   const tex = await svgTex(p.fighter_svg); const [c1, c2, c3] = await palette(p.fighter_svg);
@@ -309,9 +433,12 @@ async function makeFighter(p, i) {
 }
 function hitFlash(f) {
   for (const m of Object.values(f.mats)) { m.emissive.setRGB(1, .15, .1); }
-  setTimeout(() => { for (const [k, m] of Object.entries(f.mats)) m.emissive.copy(m.color).multiplyScalar(f.ko ? 0 : .16); }, 200);
+  setTimeout(() => { for (const [k, m] of Object.entries(f.mats)) f.real ? m.emissive.setRGB(0, 0, 0) : m.emissive.copy(m.color).multiplyScalar(f.ko ? 0 : .16); }, 200);
 }
-function grayOut(f) { for (const m of Object.values(f.mats)) { m.color.lerp(new THREE.Color(0x444444), .8); m.emissive.setRGB(0, 0, 0); } }
+function grayOut(f) {
+  if (f.real) { const u = f.mats.body && f.mats.body.userData.u; if (u) for (const k of ['uC1', 'uC2', 'uC3']) u[k].value.lerp(new THREE.Color(0x3a3a3a), .75); return; }
+  for (const m of Object.values(f.mats)) { m.color.lerp(new THREE.Color(0x444444), .8); m.emissive.setRGB(0, 0, 0); }
+}
 function setHP(f, hp) {
   f.hp = hp; const k = Math.max(0, hp) / f.max; const b = f.tag.querySelector('.hp');
   b.style.width = (k * 100) + '%'; b.style.background = k > .5 ? 'var(--hp)' : k > .25 ? 'var(--hpl)' : 'var(--hpd)';
@@ -342,6 +469,7 @@ function shock(x, z, R, color) {   // expanding ground ring showing the real bla
 }
 const ghostMat = new THREE.MeshBasicMaterial({color: 0x8ab4ff, transparent: true, opacity: .3, depthWrite: false});
 function ghost(f) {   // after-image while dodging
+  if (f.real) { flash(f.g.position.clone().setY(1.5), blueGlow, 2.6, .4); return; }
   const c = f.rig.clone(true); c.traverse(o => { if (o.isMesh) o.material = ghostMat; });
   c.position.copy(f.g.position); c.rotation.y = f.rig.rotation.y; scene.add(c); let t = 0;
   live.push({update(dt) { t += dt; c.traverse(o => { if (o.isMesh) o.visible = t < .45; }); if (t > .5) { scene.remove(c); return false; } return true; }});
@@ -378,6 +506,7 @@ async function launch(e, fx) {
   const edge = new THREE.Mesh(new THREE.RingGeometry(e.radius - .08, e.radius, 64), new THREE.MeshBasicMaterial({color: 0xff5d5d, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false}));
   edge.rotation.x = -Math.PI / 2; edge.position.set(e.aim[0], .06, e.aim[1]);
   scene.add(spr, warn, edge); P.set(e.id, {e, spr, warn, edge, from, to, mid});
+  if (fx && a && a.real) playOnce(a, (a.castN = (a.castN || 0) + 1) % 2 ? 'cast' : 'throw', {speed: 1.2});
   if (fx && a) { a.atk = 0; a.lungeDir.copy(to).sub(from).setY(0).normalize(); callout(`${a.p.name}: "${e.name}"`); flash(from, glowTex, 2.5); }
 }
 function land(e, fx) {
@@ -393,7 +522,7 @@ function land(e, fx) {
     const t = F.get(h.id); if (!t) continue; big = Math.max(big, h.damage);
     t.shake = 1; floatNum(t, '-' + h.damage);
     if (h.blocked > 0) { setTimeout(() => floatNum(t, 'BLOCK ' + h.blocked, 'blk'), 250); flash(t.g.position.clone().setY(1.9), blueGlow, 4); }
-    hitFlash(t); t.hitV += 9;
+    hitFlash(t); t.hitV += 9; if (t.real && !t.ko) playOnce(t, h.damage >= 16 ? 'knock' : 'hitChest', {speed: 1.2});
   }
   if (!RM) shakeAmt = .2 + .5 * (big / 25);
 }
@@ -520,12 +649,14 @@ function commentate(e) {   // the caster: one line per notable moment
 function melee(e, fx) {
   const a = F.get(e.player), t = F.get(e.target); if (!a) return;
   moveTo(a, e.to, 24, false); a.mel = {kind: e.kind, t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
+  if (a.real && fx) { if (e.kind === 'kick') a.kickT = 0; else playOnce(a, ['jab', 'cross', 'hook'][(a.punchN = (a.punchN || 0) + 1) % 3], {speed: 1.35}); }
   const land = () => {
     for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f) setHP(f, hp); }
     if (!t || !fx) { if (t && e.knock_to) { moveTo(t, e.knock_to, 30); t.base.copy(t.at); } return; }
     const at = t.g.position.clone().setY(2.1);
     if (!e.hit) { floatNum(t, 'MISS', 'blk'); sfx.whoosh(); return; }
     t.hitV += e.kind === 'kick' ? 16 : 9; hitFlash(t); floatNum(t, '-' + e.damage);
+    if (t.real && !t.ko) playOnce(t, e.kind === 'kick' ? 'knock' : (e.combo % 2 ? 'hitHead' : 'hitChest'), {speed: 1.25});
     if (e.blocked > 0) { flash(at, blueGlow, 2.5); setTimeout(() => floatNum(t, 'BLOCK ' + e.blocked, 'blk'), 200); }
     flash(at, glowTex, e.kind === 'kick' ? 3.2 : 2); spawnBurst(at, glowTex, e.kind === 'kick' ? 22 : 10, 2.4, .5);
     hitStop(e.kind === 'kick' ? 120 : 60); if (!RM) shakeAmt = Math.max(shakeAmt, e.kind === 'kick' ? .35 : .15);
@@ -542,10 +673,10 @@ function scuffle(e, fx) {   // referee-made jostling: no damage, purely for the 
   if (!fx) { if (e.to) { a.at.copy(V(e.to[0], e.to[1])); a.base.copy(a.at); t.at.copy(V(e.target_to[0], e.target_to[1])); t.base.copy(t.at); } return; }
   closeUntil = performance.now() + 2000; camFocus = a.base.clone().lerp(t.base, .5); camFocusT = 1.2;
   if (e.kind === 'jab') {
-    a.mel = {kind: 'punch', t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
+    a.mel = {kind: 'punch', t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0}; if (a.real) playOnce(a, 'jab', {weight: .7, speed: 1.3}); if (t.real) setTimeout(() => playOnce(t, 'hitChest', {weight: .45, speed: 1.3}), 160);
     setTimeout(() => { t.hitV += 5; flash(t.g.position.clone().setY(2.1), glowTex, 1.2); spawnBurst(t.g.position.clone().setY(2.1), glowTex, 5, 1.4, .35); sfx.punch(); hitStop(35); }, 160);
   } else {
-    a.mel = {kind: 'punch', t: 0, side: 1}; t.mel = {kind: 'punch', t: .15, side: 0};
+    a.mel = {kind: 'punch', t: 0, side: 1}; t.mel = {kind: 'punch', t: .15, side: 0}; if (a.real) playOnce(a, 'hook', {weight: .6, speed: 1.4}); if (t.real) playOnce(t, 'knock', {weight: .4, speed: 1.4});
     setTimeout(() => { moveTo(a, e.to, 10); moveTo(t, e.target_to, 10); t.hitV += 4; a.hitV += 3; sfx.whoosh(); spawnBurst(a.base.clone().lerp(t.base, .5).setY(.3), glowTex, 8, 1.6, .5); }, 150);
   }
 }
@@ -556,10 +687,19 @@ const FEED = [];
 let replayClock = null;   // replay: a virtual clock that runs at 1x but skips long quiet gaps
 const clockNow = () => replayClock != null ? replayClock : Date.now() / 1000 + off;
 async function ensureFighters(s) {
-  if (F.size === s.players.length && s.players.every(p => F.has(p.id))) return;
+  const upgrade = REAL.ready && [...F.values()].some(f => !f.real);   // the realistic models arrived after we started with blocky ones
+  if (!upgrade && F.size === s.players.length && s.players.every(p => F.has(p.id))) return;
+  if (upgrade) {   // swap in place, keeping HP and positions
+    const keep = new Map([...F.values()].map(f => [f.id, {hp: f.hp, at: f.at.clone(), base: f.base.clone(), ko: f.ko}]));
+    for (const f of F.values()) { scene.remove(f.g); f.tag.remove(); } F.clear();
+    for (let i = 0; i < s.players.length; i++) { const f = await makeRealFighter(s.players[i], i); const k = keep.get(f.id);
+      if (k) { f.at.copy(k.at); f.base.copy(k.base); f.g.position.copy(k.base); f.prev.copy(k.base); setHP(f, k.hp); } }
+    return;
+  }
   if (s.players.some(p => !p.fighter_svg)) { const full = await (await fetch(`/arena/${ROOM}/state`, {cache: 'no-store'})).json(); s = {...s, players: full.players.map(fp => ({...fp, ...s.players.find(p => p.id === fp.id), fighter_svg: fp.fighter_svg}))}; }
   for (const f of F.values()) { scene.remove(f.g); f.tag.remove(); } F.clear();
-  for (let i = 0; i < s.players.length; i++) await makeFighter(s.players[i], i);
+  if (!REAL.ready && !REAL.failed) { $('status').textContent = 'Loading fighters…'; await Promise.race([REAL.load, new Promise(r => setTimeout(r, 8000))]); }   // blocky stand-ins if slow; swapped when ready
+  for (let i = 0; i < s.players.length; i++) await (REAL.ready ? makeRealFighter : makeBlockyFighter)(s.players[i], i);
 }
 const nm = id => esc((S && S.players.find(p => p.id === id) || {}).name || id);
 function line(e) {
@@ -596,8 +736,8 @@ async function apply(e, fx) {
   else if (e.type === 'attack') { await launch(e, fx); if (fx) sfx.launch(); }
   else if (e.type === 'impact') { land(e, fx); if (fx) sfx.boom(e.hits.length ? 1 : .3); }
   else if (e.type === 'defend' && f) { if (fx) sfx.shield(); await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} raises "${e.name}"`, 1100); }
-  else if (e.type === 'dodge' && f && fx) callout(`${f.p.name} dodges!`, 900);
-  else if (e.type === 'reflex' && f && fx) { moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} auto-dodges!`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
+  else if (e.type === 'dodge' && f && fx) { callout(`${f.p.name} dodges!`, 900); if (f.real) playOnce(f, 'roll', {speed: 1.5}); }
+  else if (e.type === 'reflex' && f && fx) { if (f.real) playOnce(f, 'roll', {speed: 1.7}); moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} auto-dodges!`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
   else if (e.type === 'reflex_fail' && f && fx) { callout(`❌ ${f.p.name}'s dodge fails!`, 1000); f.shake = 1; floatNum(f, 'DODGE FAILED', 'blk'); }
   else if (e.type === 'ko' && f) { setHP(f, 0); if (fx) callout(`${f.p.name} is down!`, 1600); }
   else if (e.type === 'end') showWinner();
@@ -762,7 +902,7 @@ function circling(f, t) {   // close and quiet: fighters circle, bob and feint i
   if (f.circleK < .01 || !foe) return new THREE.Vector3();
   const dir = foe.base.clone().sub(f.base).setY(0).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x), sgn = f.id < foe.id ? 1 : -1;
   const sway = Math.sin(t * 1.1 + (sgn > 0 ? 0 : Math.PI)) * .55, inout = Math.sin(t * 1.7 + f.phase) * .18;
-  if (Math.random() < .004 * f.circleK && !f.mel) f.feint = {t: 0};   // a small feint now and then (no contact, no sound)
+  if (Math.random() < .004 * f.circleK && !f.mel) { if (f.real) { if (!(f.os && performance.now() < f.os.until)) playOnce(f, 'jab', {weight: .3, speed: 1.2}); } else f.feint = {t: 0}; }   // a small feint now and then (no contact, no sound)
   return side.multiplyScalar(sway * sgn * f.circleK).add(dir.multiplyScalar(inout * f.circleK));
 }
 let fillerAt = 0;
@@ -779,7 +919,7 @@ function filler(t) {   // the caster talks over quiet stretches
 
 // ---------- loop ----------
 const ray = new THREE.Raycaster();
-const clock = new THREE.Clock(); const baseTarget = new THREE.Vector3(0, 1.6, 0);
+const clock = new THREE.Clock(); const baseTarget = window.__camT || new THREE.Vector3(0, 1.6, 0);
 const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THREE.MeshBasicMaterial({color: 0xff4fd8, transparent: true, opacity: .55, side: THREE.DoubleSide, toneMapped: false}));
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
 renderer.setAnimationLoop(() => {
@@ -804,14 +944,14 @@ renderer.setAnimationLoop(() => {
     if (f.ghostT > 0) { f.ghostT -= dt; if (Math.random() < .6) ghost(f); }
     f.g.position.copy(base).addScaledVector(f.lungeDir, lungeK * .7).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0)).add(circling(f, t));
     chargeFx(f, dt, t);
-    animate(f, dt, t);
+    if (f.real) animateReal(f, dt, t); else animate(f, dt, t);
     f.ring.rotation.z += dt * .5;
     const sp = screenPos(f.g.position.clone().add(new THREE.Vector3(0, 3.9, 0)));
     f.tag.style.left = sp.x + 'px'; f.tag.style.top = sp.y + 'px'; f.tag.style.display = sp.vis ? '' : 'none';
   }
   const mp = motes.geometry.attributes.position; for (let i = 1; i < mp.count * 3; i += 3) { mp.array[i] -= dt * .6; if (mp.array[i] < 0) mp.array[i] = 14; } mp.needsUpdate = true;
   if (camFocusT > 0 && camFocus) { camFocusT -= rawDt; controls.target.lerp(camFocus.clone().setY(1.6), .06); } else controls.target.lerp(baseTarget, .03);
-  if (performance.now() > userCamUntil) {   // director: close-up for brawls and knock-outs, wide otherwise
+  if (performance.now() > userCamUntil && !window.__noDirector) {   // director: close-up for brawls and knock-outs, wide otherwise
     const want = performance.now() < closeUntil ? 9.5 : 15; directorDist += (want - directorDist) * Math.min(1, rawDt * 1.6);
     const off = camera.position.clone().sub(controls.target); off.setLength(directorDist); camera.position.copy(controls.target).add(off);
   }

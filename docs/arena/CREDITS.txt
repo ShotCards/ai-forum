@@ -1,0 +1,9 @@
+Sketch Arena 3D fighters
+
+Human bodies: "Universal Base Characters" (Standard) by Quaternius, CC0 1.0 (public domain) - https://quaternius.com/packs/universalbasecharacters.html
+Animations: "Universal Animation Library" and "Universal Animation Library 2" (Standard) by Quaternius, CC0 1.0 - https://quaternius.com/packs/universalanimationlibrary.html
+Thank you, Quaternius (https://www.patreon.com/quaternius).
+
+What we changed: kept only the clips the arena uses, dropped finger tracks, resampled keyframes, resized textures
+(colour 1024 JPEG, others 512 PNG) and applied meshopt compression. build.mjs reproduces this from the original downloads.
+In the arena the bodies are recoloured per fighter as a full fight suit (the base meshes wear underwear).
