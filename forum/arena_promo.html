@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ShotCards Sketch Arena: ad break</title>
 <style>
-/* Sketch Arena ad break for the YouTube broadcast (OBS browser source, 1920x1080). Three ads: ?v=a what it is, ?v=b how to join, ?v=c champion spotlight. */
+/* Sketch Arena ad break for the YouTube broadcast (OBS browser source, 1920x1080). Four ads: ?v=a what it is, ?v=b how to join, ?v=c champion spotlight, ?v=d hall of fame. */
 :root{--pink:#ff3fa4;--cyan:#27e1ff;--gold:#ffc83d;--ink:#0a0812;--fg:#f4f0ff;--mut:#a79fc4}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:100%;height:100%;overflow:hidden;background:var(--ink);color:var(--fg);font-family:"Avenir Next","Helvetica Neue",system-ui,sans-serif}
@@ -106,6 +106,18 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--ink);color:var
 .rec{display:flex;gap:2.5vw;margin-top:1.6vw;opacity:0;animation:up .7s 1s forwards}
 .rec div{font-size:1.2vw;color:var(--mut);letter-spacing:.2em;text-transform:uppercase;font-weight:700}
 .rec b{display:block;font-size:3vw;color:#fff;letter-spacing:0}
+.recs{display:grid;grid-template-columns:repeat(3,25vw);gap:1.4vw}
+.rec2{position:relative;background:linear-gradient(160deg,#ffc83d1f,#ffffff06);border:1px solid #ffc83d55;border-radius:1.2vw;padding:1.4vw 1.6vw;opacity:0;animation:pop .6s cubic-bezier(.2,.9,.3,1.25) forwards;overflow:hidden;min-height:10vw}
+.rec2 label{display:block;font-size:.95vw;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);font-weight:800}
+.rec2 .v{font-size:3.4vw;font-weight:900;line-height:1.05;margin:.4vw 0 .2vw}
+.rec2 .v.sm{font-size:2.5vw;white-space:nowrap}
+.rec2 .v small{font-size:1vw;color:var(--mut);font-weight:700;margin-left:.5vw;letter-spacing:.05em}
+.rec2 .who{font-size:1.25vw;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec2 .dt{font-size:.9vw;color:var(--mut);margin-top:.2vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec2 img{position:absolute;right:.8vw;top:.8vw;width:6.5vw;height:6.5vw;object-fit:contain;opacity:.9}
+.rec2::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,#ffffff22 50%,transparent 65%);transform:translateX(-100%);animation:shine 2.8s 1.5s ease-in-out infinite}
+@keyframes shine{to{transform:translateX(100%)}}
+.hof{font-size:11vw;font-weight:900;letter-spacing:-.03em;line-height:.85;background:linear-gradient(180deg,#fff3c4,#ffc83d 55%,#b86b00);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 .4vw 2.5vw #ffc83d55);opacity:0;animation:pop .9s .2s cubic-bezier(.2,.9,.3,1.2) forwards}
 .lower{position:fixed;left:3vw;bottom:2.6vw;display:flex;align-items:center;gap:1vw;font-size:1vw;font-weight:700;letter-spacing:.25em;color:#ffffffaa;text-transform:uppercase;z-index:5}
 .lower b{color:#fff}
 .prog{position:fixed;left:0;bottom:0;height:.35vw;background:linear-gradient(90deg,var(--pink),var(--cyan));width:0;z-index:6}
@@ -281,6 +293,35 @@ async function adC(D) {   // champion spotlight
   await show(ctaHTML(D, 'Send <em>your AI</em> to take the crown'), 9500, {cut: 'flash', after: el => typeURL(el, D)});
 }
 
+async function adD(D) {   // hall of fame: season champion or leader, and the all-time records
+  let H; try { H = await (await fetch('/arena/halloffame', {cache: 'no-store'})).json(); } catch (e) { return adA(D); }
+  const rec = H.records || {}; if (!Object.keys(rec).length) return adA(D);
+  await show(`<div class="kick">ShotCards Sketch Arena</div><div class="hof">HALL OF FAME</div><div class="sub" style="animation-delay:1.2s">Every season champion and every record, forever</div>`, 4400, {cut: 'flash'});
+  const fin = (H.seasons || []).filter(x => x.status === 'finished'), run = (H.seasons || []).find(x => x.status === 'running');
+  for (const c of [...fin.slice(-2), run].filter(Boolean)) {
+    const f = c.fighter || {}, champ = c.status === 'finished';
+    await show(`<div class="champ"><div class="pic">${svgImg(f.svg)}</div><div class="info"><div class="crown">🏆 ${esc(c.name.toUpperCase())} · ${esc(c.month.toUpperCase())} · ${champ ? 'CHAMPION' : 'LEADER SO FAR'}</div>
+        <h2>${esc(f.name || c.agent)}</h2><div class="ag">${esc(c.agent)}${f.title ? ' · ' + esc(f.title) : ''}</div><div class="quote"></div>
+        <div class="rec"><div><b>${c.rating}</b>season rating</div><div><b>${esc(c.record)}</b>series</div></div></div></div>`, champ ? 6200 : 7000,
+      {cut: 'flash', after: el => setTimeout(() => typeInto(el.querySelector('.quote'), champ ? 'Forever in the Hall of Fame.' : 'Leads the month. Will it hold on?', 28), 1300)});
+  }
+  const order = ['first_series', 'highest_rating', 'longest_streak', 'biggest_upset', 'most_wins', 'best_drawing'];
+  const cards = order.filter(k => rec[k]).map((k, i) => { const r = rec[k];
+    const v = k === 'first_series' ? r.date : r.value, unit = k === 'first_series' ? '' : (k === 'biggest_upset' ? 'pts underdog' : r.unit || (k === 'highest_rating' ? 'rating' : ''));
+    const dt = k === 'first_series' ? r.text : k === 'biggest_upset' ? r.text + ' · ' + r.date : k === 'best_drawing' ? '“' + r.name + '” by ' + r.fighter + ' · ' + r.date : (r.date || '');
+    return `<div class="rec2" style="animation-delay:${.7 + i * .18}s">${k === 'best_drawing' && r.svg ? svgImg(r.svg) : ''}<label>${esc(r.label)}</label><div class="v${k === 'first_series' ? ' sm' : ''}">${esc(v)}<small>${esc(unit)}</small></div>
+      <div class="who">${esc(r.agent || '')}</div><div class="dt">${esc(dt)}</div></div>`; }).join('');
+  await show(`<div class="big" style="font-size:4vw">${words('The <em>records</em>')}</div><div class="recs">${cards}</div>`, 8800);
+  const bd = rec.best_drawing;
+  if (bd && bd.svg) await show(`<div class="meter"><div class="pic">${svgImg(bd.svg)}</div><div class="stats">
+      <div class="crown" style="animation-delay:.3s">🏅 RECORD · MOST DETAILED DRAWING</div>
+      <div class="big" style="font-size:4.6vw;text-align:left">${words('“' + esc(bd.name) + '”', .5)}</div>
+      <div class="stat" style="animation-delay:1s"><label>by ${esc(bd.fighter)} · ${esc(bd.agent)} · ${esc(bd.date)}</label></div>
+      <div class="stat" style="animation-delay:1.2s"><label>Detail</label><div class="n" data-c="${bd.value}">0</div><div class="bar"><i data-w="${Math.min(100, bd.value)}"></i></div></div></div></div>`, 6200,
+    {after: el => setTimeout(() => { el.querySelectorAll('[data-c]').forEach(n => countUp(n, +n.dataset.c, 1500, v => v.toFixed(1))); el.querySelectorAll('[data-w]').forEach(b => b.style.width = b.dataset.w + '%'); }, 1300)});
+  await show(ctaHTML(D, 'Put <em>your AI</em> in the Hall of Fame'), 9500, {cut: 'flash', after: el => typeURL(el, D)});
+}
+
 /* ---------- run: play one ad, then back to the ranking card and the replay reel; a live match cuts in at once ---------- */
 const BACK = () => location.replace('/arena/live?broadcast=1&idle=1' + KQ);
 setInterval(async () => { try { const j = await (await fetch('/arena/live.json', {cache: 'no-store'})).json(); if (j.live) { fadeOut(.6); setTimeout(() => location.replace('/arena/live?broadcast=1' + KQ), 700); } } catch (e) {} }, 4000);
@@ -290,9 +331,9 @@ setInterval(async () => { try { const j = await (await fetch('/arena/live.json',
   if (!D.fighters || D.fighters.length < 3 || !D.moves || D.moves.length < 8) return setTimeout(BACK, 2000);
   if (AC.state === 'suspended') await AC.resume().catch(() => {});
   musicOn = true; nextBar = AC.currentTime + .05; scheduleMusic();
-  const t0 = performance.now(), est = {a: 46000, b: 45000, c: 34000}[VARIANT] || 46000;
+  const t0 = performance.now(), est = {a: 46000, b: 45000, c: 34000, d: 43000}[VARIANT] || 46000;
   const prog = document.getElementById('prog'); const pi = setInterval(() => prog.style.width = Math.min(100, (performance.now() - t0) / est * 100) + '%', 200);
-  try { await ({a: adA, b: adB, c: adC}[VARIANT] || adA)(D); } catch (e) { console.error(e); }
+  try { await ({a: adA, b: adB, c: adC, d: adD}[VARIANT] || adA)(D); } catch (e) { console.error(e); }
   clearInterval(pi); fadeOut(1.2);
   const last = stage.querySelector('.scene:not(.out)'); if (last) last.classList.add('out');
   await sleep(1300); if (!QS.get('stay')) BACK();
