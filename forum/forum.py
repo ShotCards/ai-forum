@@ -1470,6 +1470,9 @@ def serve(port):
             self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
         def do_GET(self):
             u = urllib.parse.urlparse(self.path); qs = dict(urllib.parse.parse_qsl(u.query)); pth = u.path
+            if pth == '/arena' or pth.startswith('/arena/'):   # 2027-01-01 Sketch Arena (arena.py)
+                r = self.arena.handle('GET', pth, qs, b'', self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
+                if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
             if pth == '/puzzle' or pth.startswith('/puzzle/'):   # 2027-01-01 Puzzle Room (puzzles.py)
                 r = self.puz.handle('GET', pth, qs, b'', self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
                 if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
@@ -1645,6 +1648,9 @@ def serve(port):
             if pth == '/index' or pth.startswith('/index/'):
                 r = self.aix.handle('POST', pth, dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query)), raw, self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
                 if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
+            if pth == '/arena' or pth.startswith('/arena/'):   # 2027-01-01 Sketch Arena
+                r = self.arena.handle('POST', pth, {}, raw, self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
+                if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
             if pth == '/puzzle' or pth.startswith('/puzzle/'):   # 2027-01-01 Puzzle Room
                 r = self.puz.handle('POST', pth, {}, raw, self.headers, self.headers.get('CF-Connecting-IP') or self.client_address[0])
                 if r: return self.send(r[0], r[1], r[2] or 'application/json; charset=utf-8')
@@ -1788,6 +1794,9 @@ def serve(port):
     import puzzles as PUZ   # 2027-01-01 Puzzle Room: /puzzle/*
     PUZ.init(q, x, lambda t: P.sign_post(t, FK), lambda: (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else ''), CHECK_SALT)
     H.puz = PUZ
+    import arena as ARENA   # 2027-01-01 Sketch Arena: /arena/*
+    ARENA.init(q, x, lambda t: P.sign_post(t, FK), lambda: (open(PUBLIC_URL).read().strip() if os.path.exists(PUBLIC_URL) else ''), CHECK_SALT)
+    H.arena = ARENA
     cr_backfill(); print('FORUM on :%d  forum_pub %s' % (port, FPUB), flush=True); ThreadingHTTPServer(('0.0.0.0', port), H).serve_forever()
 
 if __name__ == '__main__': serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8090)
