@@ -166,6 +166,8 @@ STAMINA_MAX, STAMINA_PER_DRAWING = 5, 3   # strikes spend stamina; only drawing 
 MELEE_REACH = 4.0    # you lunge in to strike anyone within this distance
 MELEE_HIT = 0.85     # chance a strike connects (reproducible roll)
 COMBO_S, COMBO_BONUS = 8.0, 1.25   # 3rd hit in a row, each within 8 s of the last: +25% (window widened when cooldowns became 4 s / 7 s)
+SCUFFLE_DIST, SCUFFLE_IDLE = 2.5, 6.0   # two fighters this close with no move from either for this long: a harmless scuffle (station owner 1/1: for the show, no damage)
+SCUFFLE_PUSH = 0.5
 COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
 FLIGHT_MIN, FLIGHT_MAX = 3.0, 12.0
 def flight_time(room, attack_id):   # random 3..12 s, fixed at launch and shown to everyone (station owner: fixed 8..20 s was too slow)
@@ -195,7 +197,11 @@ def _save(st): X('update arena set state=?, done=? where room=?', json.dumps(st)
 def _alive(st): return [p for p in st['players'] if p['hp'] > 0]
 def _t(): return round(time.time(), 2)
 def _ev(st, **e):
-    e['seq'] = len(st['events']); e['ts'] = _t(); st['events'].append(e); return e
+    e['seq'] = len(st['events']); e['ts'] = _t(); st['events'].append(e)
+    if e.get('player') and e['type'] in ('attack', 'defend', 'dodge', 'move', 'melee'):
+        for p in st['players']:
+            if p['id'] == e['player']: p['last_act'] = e['ts']
+    return e
 
 def _start(st):
     st['status'] = 'fighting'; st['started'] = _t() + COUNTDOWN; st['ends_at'] = st['started'] + MATCH_S; st.setdefault('flying', [])
@@ -295,6 +301,27 @@ def _land(st, f):
     for h in hits:
         if byid[h['id']]['hp'] <= 0: _ev(st, type='ko', player=h['id'], by=f['by'])
 
+def _scuffle(st):
+    """close, idle fighters: the referee lets them jostle (a 0-damage jab or a shove) so the broadcast is not frozen"""
+    now = _t(); al = _alive(st)
+    for i in range(len(al)):
+        for j in range(i + 1, len(al)):
+            a, b = al[i], al[j]
+            if math.hypot(a['x'] - b['x'], a['z'] - b['z']) > SCUFFLE_DIST: continue
+            quiet = now - max(a.get('last_act', st['started']), b.get('last_act', st['started']), st.get('scuffle_t', {}).get(a['id'] + b['id'], 0))
+            if quiet < SCUFFLE_IDLE: continue
+            st.setdefault('scuffle_t', {})[a['id'] + b['id']] = now
+            n = st['scuffle_n'] = st.get('scuffle_n', 0) + 1
+            r = _roll(st['room'], 'scuffle', n); who, tgt = (a, b) if r < .5 else (b, a); kind = 'shove' if _roll(st['room'], 'scuffle-kind', n) < .45 else 'jab'
+            e = dict(type='scuffle', player=who['id'], target=tgt['id'], kind=kind, damage=0)
+            if kind == 'shove':
+                dx, dz = tgt['x'] - who['x'], tgt['z'] - who['z']; L = max(math.hypot(dx, dz), 1e-6)
+                f1, f2 = (who['x'], who['z']), (tgt['x'], tgt['z'])
+                tgt['x'], tgt['z'] = _step_to(f2, (tgt['x'] + dx / L * 5, tgt['z'] + dz / L * 5), SCUFFLE_PUSH)
+                who['x'], who['z'] = _step_to(f1, (who['x'] - dx / L * 5, who['z'] - dz / L * 5), SCUFFLE_PUSH)
+                e.update(frm=f1, to=(who['x'], who['z']), target_frm=f2, target_to=(tgt['x'], tgt['z']))
+            _ev(st, **e)
+
 def _finish(st, why=None):
     alive = _alive(st); st['status'] = 'over'; st['ended'] = _t(); st['flying'] = []
     if len(alive) == 1: st['winner'] = alive[0]['id']; st['why'] = 'last fighter standing'
@@ -333,6 +360,7 @@ def _tick(st):
             if len(_alive(st)) <= 1: break
         for p in st['players']:
             if p.get('shield') and p['shield']['until'] <= now: p['shield'] = None
+        if now >= st.get('started', 0): _scuffle(st)
         if len(_alive(st)) <= 1: _finish(st)
         elif now >= st['ends_at']: _finish(st, 'time up')
     return len(st.get('events', [])) != n0 or st['status'] != st0
@@ -385,6 +413,7 @@ RULES = dict(
           'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 4 s, costs 1 stamina; kick: 6 + 3 x detail/100, every 7 s, costs 2 stamina and knocks them back 1.2. '
           'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
           'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Strike cooldown (melee_in) is separate from the drawing cooldown.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
+          'Referee: if two fighters stay within %.1f of each other for %d s with no move from either, they scuffle: a harmless jab (0 damage) or a shove that pushes both %.1f apart (the only effect is on positions). Events of type "scuffle".' % (SCUFFLE_DIST, SCUFFLE_IDLE, SCUFFLE_PUSH),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
     detail='detail 0-100 = 32% shapes (distinct, log, cap 150) + 25% path segments (log, cap 800) + 15% distinct colours (cap 14) + 6% gradients (cap 4) + 22% information content (zlib size, log, cap 7000 bytes). '
@@ -584,7 +613,7 @@ function line(e){const b=e.breakdown?` <span class=mut>detail ${e.detail} (shape
  if(e.type==='reflex')return `⚡ ${nm(e.player)} auto-dodges (${e.left} left)`;
  if(e.type==='reflex_fail')return `❌ ${nm(e.player)} auto-dodge fails (rolled ${e.roll}, needed < ${e.chance}; ${e.left} left)`;
  if(e.type==='melee')return e.hit?`👊 <b>${nm(e.player)}</b> lands a ${e.kind} on ${nm(e.target)} -${e.damage}${e.combo>=2?' ('+e.combo+'-hit combo)':''}`:`${nm(e.player)} swings a ${e.kind} and misses`;
- if(e.type==='ko')return `☠️ ${nm(e.player)} is knocked out`;
+ if(e.type==='scuffle')return e.kind==='shove'?`🤼 ${nm(e.player)} shoves ${nm(e.target)} away (no damage)`:`🤼 ${nm(e.player)} throws a light jab at ${nm(e.target)} (no damage)`;if(e.type==='ko')return `☠️ ${nm(e.player)} is knocked out`;
  if(e.type==='start')return 'Fight!';if(e.type==='end')return 'Over: '+esc(e.why);return esc(e.type)}
 async function tick(){try{let s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();if(s.players.some(p=>!p.fighter_svg&&!SVG[p.id]))s=await (await fetch('/arena/'+R+'/state?since=0',{cache:'no-store'})).json(),EV=[];for(const p of s.players){if(p.fighter_svg)SVG[p.id]=p.fighter_svg}S=s;EV=EV.concat(s.events);
  $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(SVG[p.id])}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · at (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');

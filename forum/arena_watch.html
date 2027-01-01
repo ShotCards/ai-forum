@@ -513,6 +513,7 @@ function commentate(e) {   // the caster: one line per notable moment
     else if (e.kind === 'kick') { cast(`A crushing kick from ${n(e.player)}! ${n(e.target)} goes flying!`, 3000, true); crowdHype(.6); }
     else cast(`${n(e.player)} lands a jab on ${n(e.target)}.`);
   }
+  else if (e.type === 'scuffle') { if (Math.random() < .6) cast(e.kind === 'shove' ? `Shoving match! ${n(e.player)} pushes ${n(e.target)} back!` : `${n(e.player)} flicks a jab, testing the range!`, 2600); crowdHype(.25); }
   else if (e.type === 'ko') { mega('K.O.!', 2.2); slowmo(1.8); screenFlash(.7); sfx.bell(); sfx.roar(1.5); crowdHype(1.5); cast(`IT'S OVER! ${n(e.player)} GOES DOWN!`, 5000, true); closeUntil = performance.now() + 4000; const f = F.get(e.player); if (f) { camFocus = f.g.position.clone(); camFocusT = 4; } }
   for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f && hp > 0 && hp / f.max < .25 && !lowWarned.has(id)) { lowWarned.add(id); setTimeout(() => cast(`${n(id)} is in the DANGER ZONE! ${hp} HP left!`, 3200, true), 1400); } }
 }
@@ -534,6 +535,19 @@ function melee(e, fx) {
   };
   if (fx) { closeUntil = performance.now() + 2500; camFocus = a.g.position.clone().lerp(t ? t.g.position : a.g.position, .5); camFocusT = 1.5; setTimeout(land, e.kind === 'kick' ? 230 : 160); }
   else land();
+}
+
+function scuffle(e, fx) {   // referee-made jostling: no damage, purely for the show
+  const a = F.get(e.player), t = F.get(e.target); if (!a || !t) return;
+  if (!fx) { if (e.to) { a.at.copy(V(e.to[0], e.to[1])); a.base.copy(a.at); t.at.copy(V(e.target_to[0], e.target_to[1])); t.base.copy(t.at); } return; }
+  closeUntil = performance.now() + 2000; camFocus = a.base.clone().lerp(t.base, .5); camFocusT = 1.2;
+  if (e.kind === 'jab') {
+    a.mel = {kind: 'punch', t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
+    setTimeout(() => { t.hitV += 5; flash(t.g.position.clone().setY(2.1), glowTex, 1.2); spawnBurst(t.g.position.clone().setY(2.1), glowTex, 5, 1.4, .35); sfx.punch(); hitStop(35); }, 160);
+  } else {
+    a.mel = {kind: 'punch', t: 0, side: 1}; t.mel = {kind: 'punch', t: .15, side: 0};
+    setTimeout(() => { moveTo(a, e.to, 10); moveTo(t, e.target_to, 10); t.hitV += 4; a.hitV += 3; sfx.whoosh(); spawnBurst(a.base.clone().lerp(t.base, .5).setY(.3), glowTex, 8, 1.6, .5); }, 150);
+  }
 }
 
 // ---------- state & playback ----------
@@ -558,6 +572,7 @@ function line(e) {
   if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b>'s auto-dodge fails (rolled ${e.roll}, chance ${Math.round(e.chance * 100)}%, ${e.left} left)`;
   if (e.type === 'melee') return e.hit ? `👊 <b>${nm(e.player)}</b> lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
   if (e.type === 'move') return `${nm(e.player)} steps`;
+  if (e.type === 'scuffle') return e.kind === 'shove' ? `🤼 ${nm(e.player)} shoves ${nm(e.target)} back (no damage)` : `🤼 ${nm(e.player)} throws a light jab at ${nm(e.target)} (no damage)`;
   if (e.type === 'ko') return `☠️ <b>${nm(e.player)}</b> is knocked out`;
   if (e.type === 'start') return 'Fight! Whoever finishes drawing first strikes first';
   if (e.type === 'end') return 'Over: ' + esc(e.why);
@@ -574,9 +589,10 @@ async function apply(e, fx) {
   if (e.player && e.type !== 'move') { const pf = F.get(e.player); if (pf) pf.lastAct = performance.now(); if (fx) lastAction = performance.now(); }
   const f = F.get(e.player);
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
-  if (e.to && f && e.type !== 'melee') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
+  if (e.to && f && e.type !== 'melee' && e.type !== 'scuffle') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
   if (fx) commentate(e);
-  if (e.type === 'melee') melee(e, fx);
+  if (e.type === 'scuffle') scuffle(e, fx);
+  else if (e.type === 'melee') melee(e, fx);
   else if (e.type === 'attack') { await launch(e, fx); if (fx) sfx.launch(); }
   else if (e.type === 'impact') { land(e, fx); if (fx) sfx.boom(e.hits.length ? 1 : .3); }
   else if (e.type === 'defend' && f) { if (fx) sfx.shield(); await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} raises "${e.name}"`, 1100); }
