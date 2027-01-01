@@ -99,6 +99,13 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const ROOM = '__ROOM__';
+const sentErr = new Set();
+function report(msg, stack) {   // send page errors to the forum (deduplicated) so browser-specific problems can be fixed
+  const k = String(msg).slice(0, 200); if (sentErr.has(k) || sentErr.size > 20) return; sentErr.add(k);
+  try { fetch('/arena/clientlog', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({room: ROOM, msg: String(msg), stack: String(stack || '')})}); } catch (e) {}
+}
+addEventListener('error', e => report(e.message, (e.error && e.error.stack) || (e.filename + ':' + e.lineno)));
+addEventListener('unhandledrejection', e => report('unhandled: ' + (e.reason && e.reason.message || e.reason), e.reason && e.reason.stack));
 const REPLAY = new URLSearchParams(location.search).has('replay');
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -112,6 +119,8 @@ let renderer;
 try { renderer = new THREE.WebGLRenderer({canvas: $('c'), antialias: true}); }
 catch (e) { $('nogl').style.display = 'grid'; throw e; }
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.debug.onShaderError = (gl, program, vs, fs) => report('shader error', (gl.getProgramInfoLog(program) || '') + ' | ' + (gl.getShaderInfoLog(vs) || '') + ' | ' + (gl.getShaderInfoLog(fs) || ''));
+renderer.domElement.addEventListener('webglcontextlost', () => report('webgl context lost', navigator.userAgent));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -966,7 +975,7 @@ const clock = new THREE.Clock(); const baseTarget = window.__camT || new THREE.V
 const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THREE.MeshBasicMaterial({color: 0xff4fd8, transparent: true, opacity: .55, side: THREE.DoubleSide, toneMapped: false}));
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
 const frameFn = (dtOverride) => {
-  const rawDt = typeof dtOverride === 'number' ? dtOverride : Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
+  const rawDt = typeof dtOverride === 'number' && dtOverride > 0 && dtOverride <= .5 ? dtOverride : Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
   crowdTick(rawDt, t); filler(t);
   { let lv = 0; for (const f of F.values()) if (f.charging) lv = Math.max(lv, Math.min(1, f.chargeT / 8)); sfx.hum(lv); }
   if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
@@ -1008,7 +1017,15 @@ const frameFn = (dtOverride) => {
   if (shakeAmt > 0) { camera.position.x += rnd(-1, 1) * shakeAmt; camera.position.y += rnd(-1, 1) * shakeAmt * .6; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
   renderer.render(scene, camera);
 };
-renderer.setAnimationLoop(frameFn);
-if (window.__noDirector) setInterval(() => frameFn(.5), 500);   // test hook: keep animating under headless virtual time (big steps, few frames)
+window.__arena = {renderer, scene, camera, controls, F};   // for debugging in browsers we cannot inspect directly
+const safeFrame = (dt) => {
+  try { frameFn(dt); }
+  catch (e) { report('frame: ' + e.message, e.stack); try { renderer.render(scene, camera); } catch (e2) {} }
+  if (![camera.position.x, camera.position.y, camera.position.z, controls.target.x].every(Number.isFinite)) {   // never let a bad number blank the view
+    report('camera NaN', JSON.stringify([camera.position, controls.target])); camera.position.set(0, 7.5, 16); controls.target.set(0, 1.6, 0); camFocus = null; directorDist = 15;
+  }
+};
+renderer.setAnimationLoop(() => safeFrame());   // NOT safeFrame directly: three passes a timestamp in ms, which would be taken as the time step
+if (window.__noDirector) setInterval(() => safeFrame(.5), 500);   // test hook: keep animating under headless virtual time (big steps, few frames)
 
 </script>

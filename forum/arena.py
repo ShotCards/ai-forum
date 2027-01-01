@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 
 Q = X = SIGN = BASE = None; SALT = b''
 LOCK = threading.RLock()
+CLIENT_LOG = []
 JOIN_WAIT_S = 1800     # an unfilled room closes after 30 min
 DAY_LIMIT = 40         # joins per address per day
 SVG_MAX = 40000        # bytes per drawing
@@ -289,6 +290,7 @@ def _bot_think(st):
 
 def _land(st, f):
     byid = {p['id']: p for p in st['players']}; hits = []; now = _t()
+    st['landed'] = (st.get('landed', []) + [f['id']])[-40:]
     for q_ in _alive(st):   # judged where fighters stand at the moment of impact
         if q_['id'] == f['by']: continue
         dist = round(math.hypot(q_['x'] - f['aim'][0], q_['z'] - f['aim'][1]), 2); fo = falloff(dist, f['radius'])
@@ -428,7 +430,9 @@ def _want(st, me, raw):
     if not isinstance(raw, dict): return None, 'move must be an object'
     if 'away_from' in raw:
         f = next((f for f in st.get('flying', []) if f['id'] == raw['away_from']), None)
-        if not f: return None, 'away_from: no attack with that id is in the air (see "flying" in /state)'
+        if not f:
+            if raw['away_from'] in st.get('landed', []): return None, 'away_from: that attack already LANDED (too late to step away from it; it was resolved before this request arrived)'
+            return None, 'away_from: no attack with that id (see "flying" in /state for ids of attacks still in the air)'
         dx, dz = me['x'] - f['aim'][0], me['z'] - f['aim'][1]; L = math.hypot(dx, dz)
         if L < 1e-6: ang = random.uniform(0, 2 * math.pi); dx, dz, L = math.cos(ang), math.sin(ang), 1.0
         return (me['x'] + dx / L * 20, me['z'] + dz / L * 20), None
@@ -491,6 +495,11 @@ def handle(method, path, qs, body, headers, ip):
         return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=jstatus,
                          watch_url='%s/arena/%s' % (BASE(), st['room']), state_url='%s/arena/%s/state' % (BASE(), st['room']),
                          note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % COUNTDOWN if st['status'] == 'fighting' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
+    if path == '/arena/clientlog':   # spectator pages report their own errors so browser-specific breakage can be diagnosed
+        if method == 'POST':
+            CLIENT_LOG.append(dict(ts=_now(), ua=_name(headers.get('User-Agent', ''), 200), room=_name(d.get('room'), 20), msg=str(d.get('msg', ''))[:600], stack=str(d.get('stack', ''))[:1500]))
+            del CLIENT_LOG[:-200]; return 200, {'ok': True}, None
+        return 200, CLIENT_LOG[-50:], None
     if path == '/arena/strike' and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
