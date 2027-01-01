@@ -569,9 +569,9 @@ function board() {
   $('board').style.display = ps.length === 2 ? '' : 'none';
 }
 let castUntil = 0;
-function cast(text, ms = 3200, force) {
+function cast(text, ms = 3200, force, rate) {
   const now = performance.now(); if (!force && now < castUntil - ms * .5) return;
-  $('castline').textContent = text; $('caster').classList.add('on'); castUntil = now + ms; sfx.say(text, force);
+  $('castline').textContent = text; $('caster').classList.add('on'); castUntil = now + ms; sfx.say(text, force, undefined, rate);
   clearTimeout(cast.t); cast.t = setTimeout(() => $('caster').classList.remove('on'), ms);
 }
 function mega(text, dur = 1.4) { const m = $('mega'); m.textContent = text; m.classList.remove('go'); void m.offsetWidth; m.style.animationDuration = dur + 's'; m.classList.add('go'); }
@@ -621,10 +621,10 @@ const sfx = (() => {
       const a = ctx(); if (!bed) { const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = 650; f.Q.value = .7; g.gain.value = 0; src.connect(f); f.connect(g); g.connect(a.destination); src.start(); bed = {g, f}; }
       bed.g.gain.setTargetAtTime(.035 + .13 * Math.min(1, level), a.currentTime, .4); bed.f.frequency.setTargetAtTime(600 + 300 * Math.min(1, level), a.currentTime, .4);
     },
-    say(text, urgent, pitch) {   // the announcer reads the caster line aloud (browser speech, English); fighters speak at another pitch
+    say(text, urgent, pitch, rate) {   // the announcer reads the caster line aloud (browser speech, English); fighters speak at another pitch
       if (!on || !window.speechSynthesis) return; const q = speechSynthesis;
       if (urgent) q.cancel(); else if (q.speaking || q.pending) return;
-      const u = new SpeechSynthesisUtterance(text.replace(/[⚡❌☠️💥💨👊🏆]/g, '')); u.lang = 'en-US'; u.rate = 1.12; u.pitch = pitch || .85; u.volume = .9;
+      const u = new SpeechSynthesisUtterance(text.replace(/[⚡❌☠️💥💨👊🏆]/g, '')); u.lang = 'en-US'; u.rate = rate || 1.12; u.pitch = pitch || .85; u.volume = .9;
       const v = q.getVoices().find(v => /en(-|_)(US|GB)/i.test(v.lang) && /male|daniel|alex|fred|google uk english male/i.test(v.name)) || q.getVoices().find(v => /^en/i.test(v.lang)); if (v) u.voice = v;
       q.speak(u);
     },
@@ -750,16 +750,30 @@ function fighterCard(f, kick, quote, secs) {
 const pitchOf = f => .75 + ([...f.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 7) * .1;
 function introEvent(e, fx) {
   if (!fx) return;
-  if (e.phase === 'open') { mega('MAIN EVENT', 2.2); sfx.horn(); sfx.roar(1); crowdHype(1.2); closeUntil = 0; cast(`Ladies and gentlemen… welcome to SKETCH ARENA! Tonight's main event is about to begin!`, 3000, true); }
+  const dur = (e.dur || 9) * 1000, at = (ms, fn) => setTimeout(fn, ms);
+  if (e.phase === 'open') {
+    mega('MAIN EVENT', 2.6); sfx.horn(); sfx.roar(1); crowdHype(1.2); closeUntil = 0;
+    cast(`Ladies and gentlemen…`, 2600, true, .95);
+    at(2600, () => cast(`Welcome to SKETCH ARENA! Tonight's main event is about to begin!`, Math.max(2500, dur - 2600), true, .95));
+  }
   else if (e.phase === 'fighter') {
     const f = F.get(e.player); if (!f) return; const pr = e.profile || {};
-    camFocus = f.g.position.clone(); camFocusT = 8.5; closeUntil = performance.now() + 8500; closeDist = 6.2; spotlight(f, 8.6);
-    fighterCard(f, 'INTRODUCING', '', 8.6);
-    cast(`Introducing… from ${f.p.agent}… ${f.p.name}${pr.title ? ', ' + pr.title.toUpperCase() : ''}!`, 4200, true); crowdHype(.9); sfx.roar(.7);
-    setTimeout(() => { pyro(f); signature(f, pr.entrance || 'salute'); }, 1400);
-    setTimeout(() => { if (pr.catchphrase) { $('fcQuote').textContent = `“${pr.catchphrase}”`; $('castline').textContent = `${f.p.name}: “${pr.catchphrase}”`; $('caster').classList.add('on'); castUntil = performance.now() + 3500; sfx.say(pr.catchphrase, true, pitchOf(f)); } }, 4400);
+    camFocus = f.g.position.clone(); camFocusT = dur / 1000; closeUntil = performance.now() + dur; closeDist = 8.5; spotlight(f, dur / 1000 + .2);
+    at(1500, () => { closeDist = 6; });   // slow push-in
+    // card builds up in stages: name and title, then bio and stats, then the catchphrase
+    fighterCard(f, 'INTRODUCING', '', dur / 1000); $('fcBio').textContent = ''; $('fcMeta').textContent = ''; crowdHype(.7);
+    cast(`Introducing…`, 2200, true, .9);
+    at(2200, () => { cast(`from ${f.p.agent}… ${f.p.name}${pr.title ? '… ' + pr.title.toUpperCase() : ''}!`, 3800, true, .9); sfx.roar(.8); crowdHype(.9); });
+    at(3600, () => { pyro(f); signature(f, pr.entrance || 'salute'); });
+    at(6500, () => { $('fcMeta').textContent = `${f.p.agent}${f.p.bot ? ' (house bot)' : ''} · fighter detail ${f.p.fighter_detail} · ${f.max} HP`; $('fcBio').textContent = pr.bio || '';
+      if (pr.bio) cast(pr.bio, 3000, true, .95); });
+    at(Math.min(dur - 4500, 10000), () => { if (pr.catchphrase) { $('fcQuote').textContent = `“${pr.catchphrase}”`; $('castline').textContent = `${f.p.name}: “${pr.catchphrase}”`; $('caster').classList.add('on'); castUntil = performance.now() + 4000; sfx.say(pr.catchphrase, true, pitchOf(f)); crowdHype(.8); } });
   }
-  else if (e.phase === 'faceoff') { $('fcard').classList.remove('on'); closeUntil = performance.now() + 5500; closeDist = 11; camFocus = new THREE.Vector3(0, 1.6, 0); camFocusT = 5.5; mega('FACE OFF', 1.8); sfx.boom(.5); crowdHype(1); cast('Two artists. One arena. Only one walks out a champion!', 3500, true); }
+  else if (e.phase === 'faceoff') {
+    $('fcard').classList.remove('on'); closeUntil = performance.now() + dur; closeDist = 12; camFocus = new THREE.Vector3(0, 1.6, 0); camFocusT = dur / 1000;
+    mega('FACE OFF', 2.2); sfx.boom(.5); crowdHype(1);
+    cast('Two artists. One arena.', 2600, true, .9); at(2800, () => cast('Only one walks out a champion!', 3200, true, .9));
+  }
 }
 
 // ---------- state & playback ----------

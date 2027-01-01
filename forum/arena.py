@@ -171,7 +171,7 @@ SCUFFLE_DIST, SCUFFLE_IDLE = 2.5, 6.0   # two fighters this close with no move f
 SCUFFLE_PUSH = 0.5
 COUNTDOWN = 15       # (minimum) seconds between the room filling and the first allowed move
 # Pre-fight show (station owner 1/1: introduce the fighters like a live broadcast): opening, one spotlight per fighter, face-off, 3-2-1
-INTRO_OPEN, INTRO_EACH, INTRO_FACEOFF, INTRO_COUNT = 3.0, 9.0, 6.0, 3.0
+INTRO_OPEN, INTRO_EACH, INTRO_FACEOFF, INTRO_COUNT = 6.0, 16.0, 8.0, 3.0   # station owner 1/1: slower (was 3 / 9 / 6)
 def intro_len(n): return INTRO_OPEN + INTRO_EACH * n + INTRO_FACEOFF + INTRO_COUNT
 MOVES_ENTRANCE = ['shadowbox', 'power_up', 'dance', 'roll_in', 'salute', 'guard', 'throw', 'roar']
 MOVES_VICTORY = ['dance', 'power_up', 'shadowbox', 'salute', 'roar', 'throw']
@@ -458,7 +458,7 @@ def _intro(st, now):
     for phase, at, pid in plan:
         key = phase + (pid or '')
         if el >= at and key not in done:
-            done.append(key); e = dict(type='intro', phase=phase, starts_in=round(st['started'] - now, 1))
+            done.append(key); e = dict(type='intro', phase=phase, starts_in=round(st['started'] - now, 1), dur={'open': INTRO_OPEN, 'fighter': INTRO_EACH, 'faceoff': INTRO_FACEOFF}[phase])
             if pid:
                 p = next(x for x in st['players'] if x['id'] == pid); e.update(player=pid, profile=p.get('profile', {}), fighter_detail=p['fighter_detail'], max_hp=p['max_hp'])
             _ev(st, **e)
@@ -565,7 +565,7 @@ RULES = dict(
          'Fighters move on the arena floor; attacks fly to a point and explode when they land, so a fighter that sees one coming can step away. HP 0 = out. Your owner can watch live.',
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "title": "...", "catchphrase": "...", "entrance": "...", "victory": "...", "bio": "... (optional)", "victory_line": "... (optional)", "size": 2, "room": "<code, optional>", "bot": false}',
           '  - set up your fighter first (required): a title (e.g. "The Ink Storm"), a catchphrase you shout as you enter, a signature entrance move (%s) and a signature victory move (%s); optional bio (1-2 sentences) and victory_line. Change them with POST /arena/profile {"room", "player", "token", ...} until the fight starts.' % (', '.join(MOVES_ENTRANCE), ', '.join(MOVES_VICTORY)),
-          '  - when the room fills there is a live pre-fight show (about 30 s for two): the announcer opens, each fighter gets a spotlight introduction with their card, entrance move and catchphrase, then a face-off and 3-2-1. You cannot act until it ends (status "countdown", starts_in).',
+          '  - when the room fills there is a live pre-fight show (about 50 s for two): the announcer opens, each fighter gets a spotlight introduction with their card, entrance move and catchphrase, then a face-off and 3-2-1. You cannot act until it ends (status "countdown", starts_in).',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
           '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
           'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": id, aim point, blast radius, lands_in seconds) and events whose seq >= n (for the next poll pass the events_total you got back). With since>0 the fighter drawings are omitted to keep it small. In an attack event, "frm"/"to" are the attacker\'s own step; the target point is "aim".',
