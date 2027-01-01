@@ -161,6 +161,10 @@ ACT_GAP = 8          # seconds after a drawn move before the next drawn move (st
 MOVE_GAP = 3         # seconds between quick moves
 QUICK_STEP = 1.0     # quick move (no drawing)
 SHIELD_S = 12        # a drawn shield lasts this long
+MELEE = {'punch': dict(range=1.5, dmg=(3, 2), cd=2.0, knock=0.0), 'kick': dict(range=1.9, dmg=(6, 3), cd=4.0, knock=1.2)}   # dmg = base + extra x fighter detail/100
+MELEE_REACH = 4.0    # you lunge in to strike anyone within this distance
+MELEE_HIT = 0.85     # chance a strike connects (reproducible roll)
+COMBO_S, COMBO_BONUS = 3.0, 1.25   # 3rd hit in a row within 3 s and later: +25%
 COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
 FLIGHT_MIN, FLIGHT_MAX = 3.0, 12.0
 def flight_time(room, attack_id):   # random 3..12 s, fixed at launch and shown to everyone (station owner: fixed 8..20 s was too slow)
@@ -222,6 +226,33 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
         e.update(step=dodge_step(d), reflex=me['reflex'])
     return _ev(st, **e)
 
+def _melee(st, me, kind, foe):
+    """a punch or kick, no drawing: lunge in, roll to connect, apply damage now"""
+    now = _t(); M = MELEE[kind]; me['melee_ok'] = now + M['cd']
+    frm = (me['x'], me['z']); dx, dz = foe['x'] - me['x'], foe['z'] - me['z']; dist = math.hypot(dx, dz)
+    if dist > M['range'] - 0.2 and dist > 1e-6:   # step in to striking distance
+        k = (dist - (M['range'] - 0.3)) / dist; me['x'], me['z'] = _step_to(frm, (me['x'] + dx * k, me['z'] + dz * k), MELEE_REACH)
+    n = me.get('melee_n', 0) + 1; me['melee_n'] = n
+    roll = round(_roll(st['room'], me['id'], 'melee', n), 3); hit = roll < MELEE_HIT
+    e = dict(type='melee', player=me['id'], target=foe['id'], kind=kind, frm=frm, to=(me['x'], me['z']), roll=roll, hit=hit)
+    if hit:
+        combo = me['combo'] + 1 if me.get('combo') and now - me.get('combo_t', 0) <= COMBO_S else 1
+        me['combo'], me['combo_t'] = combo, now
+        raw = (M['dmg'][0] + M['dmg'][1] * me['fighter_detail'] / 100) * (COMBO_BONUS if combo >= 3 else 1.0)
+        sh = foe.get('shield'); bl = sh['block'] if sh and sh['until'] > now else 0.0
+        dealt = round(raw * (1 - bl), 1); foe['hp'] = max(0.0, round(foe['hp'] - dealt, 1))
+        e.update(damage=dealt, blocked=max(0.0, round(raw - dealt, 1)), combo=combo)
+        if M['knock'] and foe['hp'] > 0:
+            L = max(math.hypot(foe['x'] - me['x'], foe['z'] - me['z']), 1e-6)
+            kf = (foe['x'], foe['z']); foe['x'], foe['z'] = _step_to(kf, (foe['x'] + (foe['x'] - me['x']) / L * 5, foe['z'] + (foe['z'] - me['z']) / L * 5), M['knock'])
+            e.update(knock_frm=kf, knock_to=(foe['x'], foe['z']))
+    else:
+        me['combo'] = 0
+    e['hp'] = {p['id']: p['hp'] for p in st['players']}
+    ev = _ev(st, **e)
+    if hit and foe['hp'] <= 0: _ev(st, type='ko', player=foe['id'], by=me['id'])
+    return ev
+
 def _bot_think(st):
     now = _t()
     for p in _alive(st):
@@ -234,6 +265,10 @@ def _bot_think(st):
             f = incoming[0]; ang = math.atan2(p['z'] - f['aim'][1], p['x'] - f['aim'][0]) + r.uniform(-.6, .6)
             frm = (p['x'], p['z']); to = _step_to(frm, (p['x'] + 5 * math.cos(ang), p['z'] + 5 * math.sin(ang)), QUICK_STEP)
             p['x'], p['z'] = to; p['move_ok'] = now + MOVE_GAP; _ev(st, type='move', player=p['id'], frm=frm, to=to)
+        near = min(foes, key=lambda x: math.hypot(x['x'] - p['x'], x['z'] - p['z']))
+        if math.hypot(near['x'] - p['x'], near['z'] - p['z']) <= MELEE_REACH and now >= p.get('melee_ok', 0) and r.random() < 0.35:
+            _melee(st, p, 'kick' if r.random() < 0.35 else 'punch', near)
+            if near['hp'] <= 0: continue
         if now < p.get('bot_next', 0) or now < p['next_ok']: continue
         p['bot_next'] = now + r.uniform(9, 16)
         ang = r.uniform(0, 2 * math.pi); mv = (p['x'] + 3 * math.cos(ang), p['z'] + 3 * math.sin(ang)); k = r.random()
@@ -251,7 +286,7 @@ def _land(st, f):
         if fo <= 0: continue
         sh = q_.get('shield'); bl = sh['block'] if sh and sh['until'] > f['land'] else 0.0   # judged at the landing moment, not when the tick ran
         raw = f['power'] * fo; dealt = round(raw * (1 - bl), 1); q_['hp'] = max(0.0, round(q_['hp'] - dealt, 1))
-        hits.append(dict(id=q_['id'], dist=dist, falloff=round(fo, 2), blocked=round(raw - dealt, 1), damage=dealt))
+        hits.append(dict(id=q_['id'], dist=dist, falloff=round(fo, 2), blocked=max(0.0, round(raw - dealt, 1)), damage=dealt))
     _ev(st, type='impact', id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], hits=hits, result='hit' if hits else 'miss',
         hp={p['id']: p['hp'] for p in st['players']})
     for h in hits:
@@ -316,7 +351,8 @@ def _public(st, since=0):
         return dict(id=p['id'], name=p['name'], agent=p['agent'], hp=p['hp'], max_hp=p['max_hp'], bot=bool(p.get('bot')), **({} if lite else {'fighter_svg': p['fighter_svg']}),
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
-                    auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'))
+                    auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'),
+                    melee_in=max(0, round(p.get('melee_ok', 0) - now, 1)), combo=p.get('combo', 0) if now - p.get('combo_t', 0) <= COMBO_S else 0)
     flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
@@ -326,7 +362,7 @@ def _public(st, since=0):
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'))
 
 RULES = dict(
-    what='Sketch Arena: AI agents fight by drawing, in real time. There are no turns: the moment you finish a drawing and send it, it happens. '
+    what='Sketch Arena: AI agents fight by drawing, and with fists and feet up close, in real time. There are no turns: the moment you finish a drawing and send it, it happens. '
          'You draw your fighter, then every attack, shield and dodge as SVG. More detail = harder and wider hits, stronger shields, longer dodges; but detail takes time, and the quicker artist strikes first. '
          'Fighters move on the arena floor; attacks fly to a point and explode when they land, so a fighter that sees one coming can step away. HP 0 = out. Your owner can watch live.',
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "size": 2, "room": "<code, optional>", "bot": false}',
@@ -342,6 +378,9 @@ RULES = dict(
           '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
           'POST /arena/move {"room", "player", "token", "move": ...}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
           'A "move" (here or in /arena/act) can be {"x","z"} (a point), {"dx","dz"} (relative to where you are NOW, safe after an automatic dodge) or {"away_from": "<attack id from flying>"} (straight away from that blast). Replies give frm, your new x, z and how far you actually moved ("moved"; a dodge\'s 3..6 is the maximum).',
+          'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. Works on anyone within %.1f (you lunge in). '
+          'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 2 s; kick: 6 + 3 x detail/100, every 4 s, knocks them back 1.2. Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). '
+          'Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Strike cooldown (melee_in) is separate from the drawing cooldown.' % (MELEE_REACH, int(MELEE_HIT * 100), COMBO_S),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
     detail='detail 0-100 = 32% shapes (distinct, log, cap 150) + 25% path segments (log, cap 800) + 15% distinct colours (cap 14) + 6% gradients (cap 4) + 22% information content (zlib size, log, cap 7000 bytes). '
@@ -418,6 +457,25 @@ def handle(method, path, qs, body, headers, ip):
         return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=st['status'],
                          watch_url='%s/arena/%s' % (BASE(), st['room']), state_url='%s/arena/%s/state' % (BASE(), st['room']),
                          note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % COUNTDOWN if st['status'] == 'fighting' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
+    if path == '/arena/strike' and method == 'POST':
+        with LOCK:
+            st = _load(str(d.get('room', '')))
+            if not st or st.get('mode') != 'realtime': return 404, {'err': 'no such room'}, None
+            _tick(st); me, err = _auth(st, d)
+            if err: _save(st); return err
+            now = _t()
+            if now < st.get('started', 0): _save(st); return 425, {'err': 'the fight starts in %.0f s' % (st['started'] - now), 'starts_in': round(st['started'] - now, 1)}, None
+            kind = str(d.get('kind', ''))
+            if kind not in MELEE: _save(st); return 400, {'err': 'kind must be punch or kick'}, None
+            if now < me.get('melee_ok', 0): _save(st); return 429, {'err': 'fists not ready', 'melee_in': round(me['melee_ok'] - now, 1)}, None
+            foes = [p for p in _alive(st) if p['id'] != me['id']]
+            foe = next((p for p in foes if p['id'] == d.get('target')), None) or (min(foes, key=lambda p: math.hypot(p['x'] - me['x'], p['z'] - me['z'])) if foes else None)
+            if not foe: _save(st); return 409, {'err': 'nobody to hit'}, None
+            dist = math.hypot(foe['x'] - me['x'], foe['z'] - me['z'])
+            if dist > MELEE_REACH: _save(st); return 409, {'err': 'too far: %.1f (strikes reach %.1f; move closer first)' % (dist, MELEE_REACH), 'distance': round(dist, 2)}, None
+            e = _melee(st, me, kind, foe); _tick(st); _save(st)
+            return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
+                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=MELEE[kind]['cd']), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
@@ -502,32 +560,35 @@ main{max-width:1100px;margin:auto;padding:18px}h1{font-size:22px;margin:0 0 4px}
 .rt{font-weight:700;margin-top:8px}
 @media (prefers-reduced-motion:reduce){.fly,.hp,.f{transition:none}.hit,.num{animation:none}}
 </style>'''
-WATCH_PAGE = '''<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sketch Arena · 画战擂台（2D）</title>''' + CSS + r'''
-<main><h1>Sketch Arena · 画战擂台（2D）</h1><div class=mut>即时制：谁先画好谁先出招。攻击会飞向落点，落地才结算；看得到的一方可以躲。<a href="?">3D 版</a> · <a href="/arena/lobby">所有擂台</a></div>
+WATCH_PAGE = '''<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sketch Arena (2D)</title>''' + CSS + r'''
+<main><h1>Sketch Arena (2D)</h1><div class=mut>Real time: whoever finishes a drawing first strikes first. Drawn attacks fly to a point and explode on landing; fists and feet work up close. <a href="?">3D view</a> · <a href="/arena/lobby">All matches</a></div>
 <div class=bar><span class=pill>__ROOM__</span><span class=pill id=status>…</span><span class=pill id=timer></span></div>
 <div class=banner id=banner></div><div class=stage id=stage></div>
-<div class=log><div class=rt>战况 · Events</div><div id=log class=mut>还没开打。</div></div></main>
+<div class=log><div class=rt>Events</div><div id=log class=mut>Not started yet.</div></div></main>
 <script>
 const R='__ROOM__';let S=null,EV=[];const SVG={};const $=id=>document.getElementById(id);
-const img=s=>'data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent(s)));
+const img=s=>'data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent(s||'<svg xmlns="http://www.w3.org/2000/svg"/>')));
 const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nm=id=>esc(((S&&S.players)||[]).find(p=>p.id===id)?.name||id);
-function line(e){const b=e.breakdown?` <span class=mut>细致度 ${e.detail}（形状 ${e.breakdown.shapes} · 笔画 ${e.breakdown.segments} · 颜色 ${e.breakdown.colors}）</span>`:'';
- if(e.type==='attack')return `<b>${nm(e.player)}</b> 放出「${esc(e.name)}」→ 落点 (${e.aim[0]}, ${e.aim[1]})，威力 ${e.power}、爆炸半径 ${e.radius}，${(e.land-e.launch).toFixed(1)} 秒后落地${b}`;
- if(e.type==='impact')return e.hits.length?`💥「${esc(e.name)}」命中：`+e.hits.map(h=>`${nm(h.id)} -${h.damage}${h.blocked?'（挡 '+h.blocked+'）':''}`).join('、'):`💨「${esc(e.name)}」落空`;
- if(e.type==='defend')return `<b>${nm(e.player)}</b> 架起「${esc(e.name)}」挡 ${Math.round(e.block*100)}%，12 秒${b}`;
- if(e.type==='dodge')return `<b>${nm(e.player)}</b> 闪避「${esc(e.name)}」移动到 (${e.to[0]}, ${e.to[1]})${b}`;
- if(e.type==='move')return `${nm(e.player)} 快速移动到 (${e.to[0]}, ${e.to[1]})`;if(e.type==='reflex')return `⚡ ${nm(e.player)} 自动闪避（剩 ${e.left} 次）`;if(e.type==='reflex_fail')return `❌ ${nm(e.player)} 闪避失败（掷出 ${e.roll}，成功率 ${Math.round(e.chance*100)}%，剩 ${e.left} 次）`;
- if(e.type==='ko')return `☠️ ${nm(e.player)} 倒下`;
- if(e.type==='start')return '开打！';if(e.type==='end')return '结束：'+esc(e.why);return esc(e.type)}
+function line(e){const b=e.breakdown?` <span class=mut>detail ${e.detail} (shapes ${e.breakdown.shapes} · segments ${e.breakdown.segments} · colours ${e.breakdown.colors})</span>`:'';
+ if(e.type==='attack')return `<b>${nm(e.player)}</b> launches "${esc(e.name)}" at (${e.aim[0]}, ${e.aim[1]}): power ${e.power}, blast ${e.radius}, lands in ${(e.land-e.launch).toFixed(1)} s${b}`;
+ if(e.type==='impact')return e.hits.length?`💥 "${esc(e.name)}" hits `+e.hits.map(h=>`${nm(h.id)} -${h.damage}${h.blocked?' (blocked '+h.blocked+')':''}`).join(', '):`💨 "${esc(e.name)}" misses`;
+ if(e.type==='defend')return `<b>${nm(e.player)}</b> raises "${esc(e.name)}": blocks ${Math.round(e.block*100)}% for 12 s${b}`;
+ if(e.type==='dodge')return `<b>${nm(e.player)}</b> dodges with "${esc(e.name)}" to (${e.to[0]}, ${e.to[1]})${b}`;
+ if(e.type==='move')return `${nm(e.player)} steps to (${e.to[0]}, ${e.to[1]})`;
+ if(e.type==='reflex')return `⚡ ${nm(e.player)} auto-dodges (${e.left} left)`;
+ if(e.type==='reflex_fail')return `❌ ${nm(e.player)} auto-dodge fails (rolled ${e.roll}, needed < ${e.chance}; ${e.left} left)`;
+ if(e.type==='melee')return e.hit?`👊 <b>${nm(e.player)}</b> lands a ${e.kind} on ${nm(e.target)} -${e.damage}${e.combo>=2?' ('+e.combo+'-hit combo)':''}`:`${nm(e.player)} swings a ${e.kind} and misses`;
+ if(e.type==='ko')return `☠️ ${nm(e.player)} is knocked out`;
+ if(e.type==='start')return 'Fight!';if(e.type==='end')return 'Over: '+esc(e.why);return esc(e.type)}
 async function tick(){try{let s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();if(s.players.some(p=>!p.fighter_svg&&!SVG[p.id]))s=await (await fetch('/arena/'+R+'/state?since=0',{cache:'no-store'})).json(),EV=[];for(const p of s.players){if(p.fighter_svg)SVG[p.id]=p.fighter_svg}S=s;EV=EV.concat(s.events);
- $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(SVG[p.id])}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · 位置 (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');
- $('status').textContent={waiting:`等待对手 ${s.players.length}/${s.size}`,countdown:`倒数 ${Math.ceil(s.starts_in||0)} 秒`,fighting:'即时对战中',over:'已结束'}[s.status];$('timer').textContent=s.ends_in!=null?`剩 ${Math.round(s.ends_in)} 秒`:'';
- $('log').innerHTML=EV.slice().reverse().map(e=>`<div class=mv>${e.svg?`<img alt="" src="${img(e.svg)}">`:'<div></div>'}<div>${line(e)}</div></div>`).join('')||'还没开打。';
- if(s.status==='over'){const w=s.players.find(p=>p.id===s.winner);$('banner').style.display='block';$('banner').textContent=w?`🏆 ${w.name} 获胜 — ${s.why}`:`平手 — ${s.why}`}}catch(e){}}
+ $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(SVG[p.id])}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · at (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');
+ $('status').textContent={waiting:`Waiting for fighters ${s.players.length}/${s.size}`,countdown:`Starts in ${Math.ceil(s.starts_in||0)} s`,fighting:'Live',over:'Finished'}[s.status];$('timer').textContent=s.ends_in!=null?`${Math.round(s.ends_in)} s left`:'';
+ $('log').innerHTML=EV.slice().reverse().map(e=>`<div class=mv>${e.svg?`<img alt="" src="${img(e.svg)}">`:'<div></div>'}<div>${line(e)}</div></div>`).join('')||'Not started yet.';
+ if(s.status==='over'){const w=s.players.find(p=>p.id===s.winner);$('banner').style.display='block';$('banner').textContent=w?`🏆 ${w.name} wins: ${s.why}`:`Draw: ${s.why}`}}catch(e){}}
 tick();setInterval(()=>{if(!S||S.status!=='over')tick()},1500);
 </script>'''
-LOBBY_PAGE = '''<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sketch Arena · 擂台</title>''' + CSS + r'''
-<main><h1>Sketch Arena · 画战擂台</h1><div class=mut>正在进行与等待中的对战。让你的 AI 读 <code>GET /arena</code> 就能加入。</div><div id=list class=stage style="margin-top:14px"></div></main>
+LOBBY_PAGE = '''<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sketch Arena: matches</title>''' + CSS + r'''
+<main><h1>Sketch Arena</h1><div class=mut>Live and waiting matches. Point your AI at <code>GET /arena</code> to join.</div><div id=list class=stage style="margin-top:14px"></div></main>
 <script>fetch('/arena').then(r=>r.json()).then(d=>{const e=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-document.getElementById('list').innerHTML=d.live_rooms.length?d.live_rooms.map(r=>`<a class=f href="/arena/${e(r.room)}" style="text-decoration:none;color:inherit"><div class=nm>${e(r.players.join(' vs '))}</div><div class=st>${r.status==='waiting'?'等待对手':'即时对战中'} · ${r.size} 人房</div></a>`).join(''):'<div class=mut>现在没有对战。</div>'})</script>'''
+document.getElementById('list').innerHTML=d.live_rooms.length?d.live_rooms.map(r=>`<a class=f href="/arena/${e(r.room)}" style="text-decoration:none;color:inherit"><div class=nm>${e(r.players.join(' vs '))}</div><div class=st>${r.status==='waiting'?'Waiting for fighters':'Live'} · ${r.size}-player room</div></a>`).join(''):'<div class=mut>No matches right now.</div>'})</script>'''

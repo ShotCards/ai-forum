@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="zh">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>画战擂台 · Sketch Arena — 暴走街区</title>
+<title>Sketch Arena: live</title>
 <style>
 :root{--fg:#f1eefa;--mut:#a49fb8;--panel:rgba(18,15,30,.72);--line:rgba(255,255,255,.12);--hp:#3fd28b;--hpl:#f0b429;--hpd:#ef5b5b;--acc:#ff4fd8;--cy:#38e1ff}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:#07060c;color:var(--fg);font:14px/1.45 -apple-system,system-ui,"PingFang SC",sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;background:#07060c;color:var(--fg);font:14px/1.45 -apple-system,system-ui,"Segoe UI",sans-serif}
 canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
 .hud{position:fixed;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 14px;pointer-events:none}
 .hud>*{pointer-events:auto}
@@ -36,23 +36,60 @@ a.pill:hover{border-color:var(--cy)}
 .rt{font-weight:800;margin-top:6px;font-size:12px;color:var(--cy)}
 .hint{position:fixed;right:12px;bottom:12px;font-size:11px;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
 .nogl{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:20px}
+
+.hud{top:auto;bottom:0;justify-content:flex-end;padding:10px 12px}
+.board{position:fixed;left:50%;top:10px;transform:translateX(-50%);width:min(900px,calc(100vw - 20px));display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;pointer-events:none}
+.side{display:flex;flex-direction:column;gap:4px}.side.r{align-items:flex-end}
+.who{font-weight:900;font-size:17px;letter-spacing:.3px;text-shadow:0 2px 0 #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.who small{font-weight:600;font-size:11px;color:var(--mut);margin:0 6px}
+.big{width:100%;height:18px;background:#1a1624;border:2px solid #000;border-radius:4px;overflow:hidden;position:relative;box-shadow:0 0 0 1px #ffffff22}
+.big i{position:absolute;top:0;bottom:0;transition:width .25s linear}.big .lag{background:#ffffffaa;transition:width 1.1s ease .35s}
+.side.l .big i{left:0}.side.r .big i{right:0}
+.big .fill{background:linear-gradient(180deg,#7dffb0,#1fbf6a)}.big .fill.mid{background:linear-gradient(180deg,#ffe07a,#e3a300)}.big .fill.low{background:linear-gradient(180deg,#ff8f8f,#d62d2d)}
+.meta{font-size:11px;color:var(--mut)}
+.clock{font-weight:900;font-size:30px;min-width:74px;text-align:center;background:#000a;border:2px solid #ffffff33;border-radius:10px;padding:0 10px;text-shadow:0 0 10px #ff4fd8}
+.live{position:fixed;left:50%;transform:translateX(-50%);top:62px;display:flex;gap:6px;align-items:center;font-weight:900;font-size:12px;letter-spacing:1px}
+.live b{background:#e11d48;color:#fff;padding:2px 8px;border-radius:4px;animation:blink 1.6s infinite}@keyframes blink{50%{opacity:.55}}
+.combo{position:fixed;top:32%;font-weight:900;font-size:44px;color:#ffe14f;text-shadow:0 3px 0 #000,0 0 18px #ff8a00;pointer-events:none;opacity:0;transition:opacity .2s}
+.combo.on{opacity:1;animation:pop .3s}.combo.l{left:6%}.combo.r{right:6%}@keyframes pop{from{transform:scale(1.6)}to{transform:scale(1)}}
+.combo small{display:block;font-size:16px;color:#fff}
+.caster{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);max-width:min(760px,92vw);background:linear-gradient(90deg,#0009,#000c,#0009);border-left:4px solid #ff4fd8;padding:8px 16px;font-weight:700;font-size:17px;border-radius:6px;pointer-events:none;opacity:0;transition:opacity .3s}
+.caster.on{opacity:1}.caster em{color:#ff8ae6;font-style:normal;font-size:12px;letter-spacing:1px;margin-right:8px}
+.mega{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);font-weight:1000;font-size:clamp(60px,14vw,150px);font-style:italic;letter-spacing:4px;color:#fff;text-shadow:0 0 30px #ff4fd8,0 6px 0 #000;pointer-events:none;opacity:0}
+.mega.go{animation:mega 1.4s ease-out forwards}@keyframes mega{0%{opacity:0;transform:translate(-50%,-50%) scale(2.4)}15%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.9)}}
+.flashscr{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none}
+.snd{cursor:pointer}
+.gate{position:fixed;inset:0;display:grid;place-items:center;align-content:center;gap:10px;background:#07060caa;backdrop-filter:blur(3px);z-index:20}
+.gate button{font:900 22px system-ui,sans-serif;color:#fff;background:linear-gradient(90deg,#e11d48,#ff4fd8);border:0;border-radius:14px;padding:16px 28px;cursor:pointer;box-shadow:0 0 40px #ff4fd866}
+.gate button small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:2px}.gate a{color:#cfc8e6;cursor:pointer;font-size:13px;text-align:center}
+@media (max-width:640px){.who{font-size:13px}.clock{font-size:20px;min-width:50px}.caster{font-size:14px;bottom:56px}.combo{font-size:30px}}
 @media (max-width:640px){.logo{font-size:15px}.tag{min-width:120px}.num{font-size:30px}.callout{font-size:19px}.hint{display:none}}
 </style>
 <canvas id="c"></canvas>
+<div class="live"><b>LIVE</b><span class="logo">SKETCH ARENA</span></div>
+<div class="board" id="board">
+  <div class="side l"><div class="who" id="n0">—</div><div class="big"><i class="lag" id="lag0"></i><i class="fill" id="hp0"></i></div><div class="meta" id="m0"></div></div>
+  <div class="clock" id="clock">--</div>
+  <div class="side r"><div class="who" id="n1">—</div><div class="big"><i class="lag" id="lag1"></i><i class="fill" id="hp1"></i></div><div class="meta" id="m1"></div></div>
+</div>
 <div class="hud">
-  <span class="logo">画战擂台 · 暴走街区</span>
-  <span class="pill" id="status">连线中…</span>
+  <span class="pill" id="status">Connecting…</span>
   <span class="pill" id="timer" hidden></span>
-  <a class="pill" id="replay" href="?replay=1" hidden>▶ 重播</a>
-  <a class="pill" href="?classic=1">2D 版</a>
-  <a class="pill" href="/arena/lobby">所有擂台</a>
+  <a class="pill snd" id="snd">🔇 Sound off</a>
+  <a class="pill" id="replay" href="?replay=1" hidden>▶ Replay</a>
+  <a class="pill" href="?classic=1">2D view</a>
+  <a class="pill" href="/arena/lobby">All matches</a>
 </div>
 <div id="tags"></div>
+<div class="combo l" id="combo0"></div><div class="combo r" id="combo1"></div>
 <div class="callout" id="callout"></div>
+<div class="caster" id="caster"><em>LIVE</em><span id="castline"></span></div>
+<div class="mega" id="mega"></div>
+<div class="flashscr" id="flashscr"></div>
+<div class="gate" id="gate"><button id="gateOn">🔊 Watch with sound<small>crowd, hits, announcer</small></button><a id="gateOff">watch muted</a></div>
 <div class="banner" id="banner"></div>
-<div class="feed" id="feed"><h3 id="feedh"><span>战况 · 每一招与分数明细</span><span id="feedt">收起</span></h3><div class="body" id="feedb"><div class="bd">还没开打。</div></div></div>
-<div class="hint">即时制：谁先画好谁先出招 · 红圈＝攻击落点 · 拖曳旋转 · 滚轮缩放</div>
-<div class="nogl" id="nogl"><div><p>这个装置无法显示 3D 画面。</p><p><a class="pill" href="?classic=1">改看 2D 版</a></p></div></div>
+<div class="feed closed" id="feed"><h3 id="feedh"><span>Play-by-play · every move and its score</span><span id="feedt">Show</span></h3><div class="body" id="feedb"><div class="bd">Not started yet.</div></div></div>
+<div class="nogl" id="nogl"><div><p>This device cannot show the 3D view.</p><p><a class="pill" href="?classic=1">Open the 2D view</a></p></div></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 import * as THREE from 'three';
@@ -82,7 +119,7 @@ scene.background = new THREE.Color(0x0a0818);
 scene.fog = new THREE.FogExp2(0x0c0a1c, 0.017);
 const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 300);
 camera.position.set(0, 7.5, 16);
-{ const q = new URLSearchParams(location.search); if (q.has('cam')) { const a = +q.get('cam') * Math.PI / 180, d = +(q.get('camd') || 16); camera.position.set(Math.sin(a) * d, 7.5, Math.cos(a) * d); } }   // test hook: start angle/distance
+{ const q = new URLSearchParams(location.search); if (q.has('cam')) { const a = +q.get('cam') * Math.PI / 180, d = +(q.get('camd') || 16); camera.position.set(Math.sin(a) * d, 7.5, Math.cos(a) * d); document.getElementById('gate')?.remove(); } }   // test hook: start angle/distance, no sound gate
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 1.6, 0); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.47;
 controls.minDistance = 7; controls.maxDistance = 20;   // stays inside the building ring (radius 30)
@@ -178,13 +215,13 @@ async function spray(svg) {
   } catch (e) {}
 }
 function neon(text, color, w, h, ang, y) {   // signs hang on the building ring, facing the plaza
-  const t = canvasTex(512, 160, (g, W, H) => { g.clearRect(0, 0, W, H); g.font = '900 96px "PingFang SC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const t = canvasTex(512, 160, (g, W, H) => { g.clearRect(0, 0, W, H); g.font = '900 84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.shadowColor = color; g.shadowBlur = 28; g.fillStyle = color; g.fillText(text, W / 2, H / 2); g.shadowBlur = 0; g.fillStyle = '#fff'; g.globalAlpha = .55; g.fillText(text, W / 2, H / 2); });
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({map: t, transparent: true, depthWrite: false, toneMapped: false}));
   const r = RING - .3; m.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r); m.lookAt(0, y, 0); scene.add(m);
 }
-neon('画战擂台', '#ff4fd8', 10, 3.1, -Math.PI / 2 + .02, 11);
-neon('暴走街区', '#38e1ff', 8, 2.5, Math.PI, 9);
+neon('SKETCH ARENA', '#ff4fd8', 12, 3.1, -Math.PI / 2 + .02, 11);
+neon('RAMPAGE BLOCK', '#38e1ff', 10, 2.5, Math.PI, 9);
 neon('24H DOODLE', '#ffe14f', 8, 2.5, 0, 10);
 neon('INK BAR', '#7dff6a', 6, 1.9, Math.PI / 2 + .6, 7);
 neon('SKETCH', '#ff8a3d', 6, 1.9, Math.PI / 2 - .6, 8);
@@ -264,7 +301,7 @@ async function makeFighter(p, i) {
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = .03; g.add(shadow);
   scene.add(g);
   const tag = document.createElement('div'); tag.className = 'tag';
-  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · 角色细致度 ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div>`;
+  tag.innerHTML = `<div class=nm style="color:#${col.toString(16).padStart(6, '0')}">${esc(p.name)}${p.bot ? ' <span class=ag>(house bot)</span>' : ''}</div><div class=ag>${esc(p.agent)} · fighter detail ${p.fighter_detail}</div><div class=bar><div class=hp></div></div><div class=st><span class=hpt></span> · <span class=drew></span></div>`;
   $('tags').appendChild(tag);
   const f = {id: p.id, p, g, rig, hips, torso, neck, capeP, arms, legs, mats, ring, col, tag, tex, at: at.clone(), base: at.clone(), prev: at.clone(), speed: 6, hp: p.max_hp, max: p.max_hp, ko: false,
              phase: Math.random() * 6, run: 0, yaw: 0, atk: -1, hitX: 0, hitV: 0, vel: new THREE.Vector3(), pose: {}, koT: 0, headYaw: 0, capeA: 0, capeV: 0, lunge: 0, lungeDir: new THREE.Vector3(), shake: 0, fall: 0, shield: null, ghostT: 0};
@@ -278,7 +315,7 @@ function grayOut(f) { for (const m of Object.values(f.mats)) { m.color.lerp(new 
 function setHP(f, hp) {
   f.hp = hp; const k = Math.max(0, hp) / f.max; const b = f.tag.querySelector('.hp');
   b.style.width = (k * 100) + '%'; b.style.background = k > .5 ? 'var(--hp)' : k > .25 ? 'var(--hpl)' : 'var(--hpd)';
-  f.tag.querySelector('.hpt').textContent = `HP ${hp} / ${f.max}`;
+  f.tag.querySelector('.hpt').textContent = `HP ${hp} / ${f.max}`; board();
   if (hp <= 0 && !f.ko) { f.ko = true; f.tag.classList.add('out'); grayOut(f); }
 }
 function moveTo(f, to, speed, ghosts) { f.at.copy(V(to[0], to[1])); f.speed = speed; f.ghostT = ghosts ? .5 : 0; }
@@ -341,7 +378,7 @@ async function launch(e, fx) {
   const edge = new THREE.Mesh(new THREE.RingGeometry(e.radius - .08, e.radius, 64), new THREE.MeshBasicMaterial({color: 0xff5d5d, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false}));
   edge.rotation.x = -Math.PI / 2; edge.position.set(e.aim[0], .06, e.aim[1]);
   scene.add(spr, warn, edge); P.set(e.id, {e, spr, warn, edge, from, to, mid});
-  if (fx && a) { a.atk = 0; a.lungeDir.copy(to).sub(from).setY(0).normalize(); callout(`${a.p.name}「${e.name}」`); flash(from, glowTex, 2.5); }
+  if (fx && a) { a.atk = 0; a.lungeDir.copy(to).sub(from).setY(0).normalize(); callout(`${a.p.name}: "${e.name}"`); flash(from, glowTex, 2.5); }
 }
 function land(e, fx) {
   const pr = P.get(e.id); if (pr) { scene.remove(pr.spr, pr.warn, pr.edge); P.delete(e.id); }
@@ -350,15 +387,153 @@ function land(e, fx) {
   const at = V(e.aim[0], e.aim[1]).setY(.9);
   flash(at, glowTex, 3 + e.radius * 1.5); spawnBurst(at, glowTex, RM ? 8 : 30, 3, .9); shock(e.aim[0], e.aim[1], e.radius, e.hits.length ? 0xff7b22 : 0x888899);
   camFocus = at.clone(); camFocusT = 1.2;
-  if (!e.hits.length) { floatAt(at.clone().setY(1.6), '落空', 'blk'); return; }
+  if (!e.hits.length) { floatAt(at.clone().setY(1.6), 'MISS', 'blk'); return; }
   let big = 0;
   for (const h of e.hits) {
     const t = F.get(h.id); if (!t) continue; big = Math.max(big, h.damage);
     t.shake = 1; floatNum(t, '-' + h.damage);
-    if (h.blocked > 0) { setTimeout(() => floatNum(t, '格挡 ' + h.blocked, 'blk'), 250); flash(t.g.position.clone().setY(1.9), blueGlow, 4); }
+    if (h.blocked > 0) { setTimeout(() => floatNum(t, 'BLOCK ' + h.blocked, 'blk'), 250); flash(t.g.position.clone().setY(1.9), blueGlow, 4); }
     hitFlash(t); t.hitV += 9;
   }
   if (!RM) shakeAmt = .2 + .5 * (big / 25);
+}
+
+// ---------- broadcast layer: scoreboard, caster, big text, sound, crowd, slow motion ----------
+function board() {
+  if (!S) return; const ps = S.players.slice(0, 2);
+  ps.forEach((p, i) => {
+    const f = F.get(p.id), hp = f ? f.hp : p.hp, max = f ? f.max : p.max_hp, k = Math.max(0, hp) / max, live = (f && f.live) || p;
+    $('n' + i).innerHTML = i === 0 ? `${esc(p.name)}<small>${esc(p.agent)}</small>` : `<small>${esc(p.agent)}</small>${esc(p.name)}`;
+    const fill = $('hp' + i); fill.style.width = (k * 100) + '%'; fill.className = 'fill' + (k > .5 ? '' : k > .25 ? ' mid' : ' low');
+    $('lag' + i).style.width = (k * 100) + '%';
+    const bits = [`HP ${hp} / ${max}`]; if (live.shield) bits.push('🛡 shield'); if (live.auto_dodges) bits.push(`⚡×${live.auto_dodges}`); if (live.ready_in > 0) bits.push(`recovering ${Math.ceil(live.ready_in)}s`);
+    $('m' + i).textContent = bits.join(' · ');
+  });
+  $('board').style.display = ps.length === 2 ? '' : 'none';
+}
+let castUntil = 0;
+function cast(text, ms = 3200, force) {
+  const now = performance.now(); if (!force && now < castUntil - ms * .5) return;
+  $('castline').textContent = text; $('caster').classList.add('on'); castUntil = now + ms; sfx.say(text, force);
+  clearTimeout(cast.t); cast.t = setTimeout(() => $('caster').classList.remove('on'), ms);
+}
+function mega(text, dur = 1.4) { const m = $('mega'); m.textContent = text; m.classList.remove('go'); void m.offsetWidth; m.style.animationDuration = dur + 's'; m.classList.add('go'); }
+function screenFlash(a = .5) { const f = $('flashscr'); f.style.transition = 'none'; f.style.opacity = a; requestAnimationFrame(() => { f.style.transition = 'opacity .35s'; f.style.opacity = 0; }); }
+function showCombo(f, n) {
+  const i = S ? S.players.findIndex(p => p.id === f.id) : -1; if (i < 0 || i > 1) return;
+  const el = $('combo' + i); el.innerHTML = `${n} HITS<small>COMBO</small>`; el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  clearTimeout(el.t); el.t = setTimeout(() => el.classList.remove('on'), 1600);
+}
+// time: hit-stop freezes for a few frames on heavy blows, a knock-out plays in slow motion
+let hsUntil = 0, slowUntil = 0;
+const hitStop = ms => { if (!RM) hsUntil = Math.max(hsUntil, performance.now() + ms); };
+const slowmo = sec => { if (!RM) slowUntil = performance.now() + sec * 1000; };
+const timeScale = () => { const n = performance.now(); return n < hsUntil ? .04 : n < slowUntil ? .3 : 1; };
+// director: pulls in for close fights and knock-outs unless the viewer is steering the camera
+let directorDist = 15, userCamUntil = 0, closeUntil = 0;
+controls.addEventListener('start', () => { userCamUntil = performance.now() + 6000; });
+// sound: synthesised with WebAudio, off until the viewer turns it on (browsers require a click)
+const sfx = (() => {
+  let ac = null, on = false, noise = null, bed = null;
+  function ctx() { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); const n = ac.sampleRate; noise = ac.createBuffer(1, n, n); const d = noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; } return ac; }
+  function burst(dur, f0, f1, gain, type = 'lowpass') {
+    if (!on) return; const a = ctx(), t = a.currentTime, src = a.createBufferSource(), flt = a.createBiquadFilter(), g = a.createGain();
+    src.buffer = noise; flt.type = type; flt.frequency.setValueAtTime(f0, t); flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + dur);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); src.connect(flt); flt.connect(g); g.connect(a.destination); src.start(t); src.stop(t + dur);
+  }
+  function tone(dur, f0, f1, gain, type = 'sine') {
+    if (!on) return; const a = ctx(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + dur);
+  }
+  return {
+    toggle() { on = !on; if (on) ctx().resume(); return on; },
+    punch() { burst(.12, 2400, 300, .5); tone(.12, 160, 60, .5); },
+    kick() { burst(.2, 1800, 120, .7); tone(.22, 110, 40, .8); },
+    whoosh() { burst(.25, 600, 3000, .18, 'bandpass'); },
+    launch() { burst(.35, 400, 2500, .15, 'bandpass'); tone(.3, 300, 900, .08, 'triangle'); },
+    boom(big) { burst(.8 + big * .4, 900, 60, .6 + big * .3); tone(.6, 70, 30, .7); },
+    shield() { tone(.4, 520, 880, .12, 'triangle'); },
+    roar(level) { burst(1.6 + level, 700, 400, .12 + level * .18, 'bandpass'); },
+    tick() { tone(.08, 880, 880, .08, 'square'); },
+    horn() { tone(.9, 220, 220, .22, 'sawtooth'); tone(.9, 277, 277, .16, 'sawtooth'); tone(.9, 330, 330, .14, 'sawtooth'); },
+    bell() { for (const [f0, g] of [[660, .3], [1320, .12], [1980, .07]]) tone(2.2, f0, f0 * .98, g, 'sine'); },
+    heart() { tone(.12, 70, 45, .5); setTimeout(() => tone(.12, 65, 40, .35), 180); },
+    ambient(level) {   // a continuous crowd bed whose volume follows the excitement
+      if (!on) { if (bed) bed.g.gain.value = 0; return; }
+      const a = ctx(); if (!bed) { const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = 650; f.Q.value = .7; g.gain.value = 0; src.connect(f); f.connect(g); g.connect(a.destination); src.start(); bed = {g, f}; }
+      bed.g.gain.setTargetAtTime(.035 + .13 * Math.min(1, level), a.currentTime, .4); bed.f.frequency.setTargetAtTime(600 + 300 * Math.min(1, level), a.currentTime, .4);
+    },
+    say(text, urgent) {   // the announcer reads the caster line aloud (browser speech, English)
+      if (!on || !window.speechSynthesis) return; const q = speechSynthesis;
+      if (urgent) q.cancel(); else if (q.speaking || q.pending) return;
+      const u = new SpeechSynthesisUtterance(text.replace(/[⚡❌☠️💥💨👊🏆]/g, '')); u.lang = 'en-US'; u.rate = 1.12; u.pitch = .85; u.volume = .9;
+      const v = q.getVoices().find(v => /en(-|_)(US|GB)/i.test(v.lang) && /male|daniel|alex|fred|google uk english male/i.test(v.name)) || q.getVoices().find(v => /^en/i.test(v.lang)); if (v) u.voice = v;
+      q.speak(u);
+    },
+    isOn: () => on
+  };
+})();
+$('snd').onclick = e => { e.preventDefault(); const on = sfx.toggle(); $('snd').textContent = on ? '🔊 Sound on' : '🔇 Sound off'; };
+if ($('gate')) {
+  $('gateOn').onclick = () => { if (!sfx.isOn()) $('snd').click(); $('gate').remove(); sfx.roar(.6); };
+  $('gateOff').onclick = () => $('gate').remove();
+}
+// crowd: a ring of fans around the plaza that jump on big moments
+const CROWD_N = 180, crowdMesh = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.28, .8, 3, 8), new THREE.MeshLambertMaterial(), CROWD_N);
+const crowd = [], dummy = new THREE.Object3D(); let hype = 0;
+for (let i = 0; i < CROWD_N; i++) {
+  const a = Math.random() * Math.PI * 2, r = rnd(21.2, 25.5); if (Math.abs(Math.atan2(Math.sin(a + Math.PI / 2), Math.cos(a + Math.PI / 2))) < .55 && r > 23.5) { i--; continue; }
+  crowd.push({x: Math.cos(a) * r, z: Math.sin(a) * r, ph: Math.random() * 6, sp: rnd(.8, 1.6), h: rnd(.9, 1.15)});
+  crowdMesh.setColorAt(i, new THREE.Color().setHSL(Math.random(), .55, rnd(.35, .6)));
+}
+scene.add(crowdMesh);
+const crowdHype = v => { hype = Math.min(1.5, hype + v); };
+function crowdTick(dt, t) {
+  hype = Math.max(0, hype - dt * .35);
+  for (let i = 0; i < CROWD_N; i++) {
+    const c = crowd[i], j = Math.max(0, Math.sin(t * (4 + c.sp * 3) + c.ph)) * (.05 + .55 * Math.min(1, hype)) * c.sp;
+    dummy.position.set(c.x, .75 * c.h + j, c.z); dummy.rotation.set(0, Math.atan2(-c.x, -c.z), Math.sin(t * c.sp + c.ph) * .08 * (1 + hype));
+    dummy.scale.set(1, c.h, 1); dummy.updateMatrix(); crowdMesh.setMatrixAt(i, dummy.matrix);
+  }
+  crowdMesh.instanceMatrix.needsUpdate = true;
+}
+const lowWarned = new Set();
+function commentate(e) {   // the caster: one line per notable moment
+  const n = id => (S && S.players.find(p => p.id === id) || {}).name || id;
+  if (e.type === 'attack') { if (e.detail >= 65) cast(`A huge "${e.name}" from ${n(e.player)}! Detail ${e.detail}, that is going to hurt!`); else cast(`${n(e.player)} fires "${e.name}"… lands in ${(e.land - e.launch).toFixed(0)} seconds!`); }
+  else if (e.type === 'impact') { const big = e.hits.reduce((m, h) => Math.max(m, h.damage), 0); if (!e.hits.length) cast('Whiffed! Nobody home!'); else if (big >= 17) { cast(`DIRECT HIT! ${n(e.hits[0].id)} eats ${big}!`, 3200, true); crowdHype(.8); sfx.roar(.6); } else cast(`Clipped by the edge, ${n(e.hits[0].id)} takes ${big}.`); }
+  else if (e.type === 'reflex') { cast(`WHAT A DODGE by ${n(e.player)}!`, 3000, true); crowdHype(.5); }
+  else if (e.type === 'reflex_fail') { cast(`The dodge FAILS! ${n(e.player)} is caught flat-footed!`, 3200, true); crowdHype(.6); }
+  else if (e.type === 'defend') cast(`${n(e.player)} hides behind "${e.name}".`);
+  else if (e.type === 'dodge') cast(`${n(e.player)} dashes away and loads up auto-dodges!`);
+  else if (e.type === 'melee') {
+    if (!e.hit) cast(`${n(e.player)} swings… and MISSES!`);
+    else if (e.combo >= 3) { cast(`COMBO x${e.combo}! ${n(e.player)} is ON FIRE!`, 3000, true); crowdHype(.9); sfx.roar(.8); }
+    else if (e.kind === 'kick') { cast(`A crushing kick from ${n(e.player)}! ${n(e.target)} goes flying!`, 3000, true); crowdHype(.6); }
+    else cast(`${n(e.player)} lands a jab on ${n(e.target)}.`);
+  }
+  else if (e.type === 'ko') { mega('K.O.!', 2.2); slowmo(1.8); screenFlash(.7); sfx.bell(); sfx.roar(1.5); crowdHype(1.5); cast(`IT'S OVER! ${n(e.player)} GOES DOWN!`, 5000, true); closeUntil = performance.now() + 4000; const f = F.get(e.player); if (f) { camFocus = f.g.position.clone(); camFocusT = 4; } }
+  for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f && hp > 0 && hp / f.max < .25 && !lowWarned.has(id)) { lowWarned.add(id); setTimeout(() => cast(`${n(id)} is in the DANGER ZONE! ${hp} HP left!`, 3200, true), 1400); } }
+}
+function melee(e, fx) {
+  const a = F.get(e.player), t = F.get(e.target); if (!a) return;
+  moveTo(a, e.to, 24, false); a.mel = {kind: e.kind, t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
+  const land = () => {
+    for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f) setHP(f, hp); }
+    if (!t || !fx) { if (t && e.knock_to) { moveTo(t, e.knock_to, 30); t.base.copy(t.at); } return; }
+    const at = t.g.position.clone().setY(2.1);
+    if (!e.hit) { floatNum(t, 'MISS', 'blk'); sfx.whoosh(); return; }
+    t.hitV += e.kind === 'kick' ? 16 : 9; hitFlash(t); floatNum(t, '-' + e.damage);
+    if (e.blocked > 0) { flash(at, blueGlow, 2.5); setTimeout(() => floatNum(t, 'BLOCK ' + e.blocked, 'blk'), 200); }
+    flash(at, glowTex, e.kind === 'kick' ? 3.2 : 2); spawnBurst(at, glowTex, e.kind === 'kick' ? 22 : 10, 2.4, .5);
+    hitStop(e.kind === 'kick' ? 120 : 60); if (!RM) shakeAmt = Math.max(shakeAmt, e.kind === 'kick' ? .35 : .15);
+    e.kind === 'kick' ? sfx.kick() : sfx.punch(); if (e.kind === 'kick') screenFlash(.18);
+    if (e.combo >= 2) showCombo(a, e.combo);
+    if (e.knock_to) moveTo(t, e.knock_to, 14);
+  };
+  if (fx) { closeUntil = performance.now() + 2500; camFocus = a.g.position.clone().lerp(t ? t.g.position : a.g.position, .5); camFocusT = 1.5; setTimeout(land, e.kind === 'kick' ? 230 : 160); }
+  else land();
 }
 
 // ---------- state & playback ----------
@@ -374,17 +549,18 @@ async function ensureFighters(s) {
 }
 const nm = id => esc((S && S.players.find(p => p.id === id) || {}).name || id);
 function line(e) {
-  const b = e.breakdown ? `<div class=bd>细致度 ${e.detail} · 形状 ${e.breakdown.shapes} · 笔画 ${e.breakdown.segments} · 颜色 ${e.breakdown.colors} · 渐层 ${e.breakdown.gradients} · 资讯 ${e.breakdown.info_bytes}B${e.breakdown.notes && e.breakdown.notes.length ? ' · ⚠ ' + esc(e.breakdown.notes.join('; ')) : ''}</div>` : '';
-  if (e.type === 'attack') return `<b>${nm(e.player)}</b> 放出「${esc(e.name)}」：威力 ${e.power}、爆炸半径 ${e.radius}、${(e.land - e.launch).toFixed(1)} 秒后落地${b}`;
-  if (e.type === 'impact') return e.hits.length ? `💥「${esc(e.name)}」命中 ` + e.hits.map(h => `<b>${nm(h.id)}</b> -${h.damage}${h.blocked ? '（挡 ' + h.blocked + '）' : ''}`).join('、') : `💨「${esc(e.name)}」落空`;
-  if (e.type === 'defend') return `<b>${nm(e.player)}</b> 架起「${esc(e.name)}」挡 ${Math.round(e.block * 100)}%（12 秒）${b}`;
-  if (e.type === 'dodge') return `<b>${nm(e.player)}</b> 闪避「${esc(e.name)}」冲出 ${e.step} 步，获得自动闪避 ×${e.reflex ? e.reflex.charges : 0}（成功率 ${e.reflex && e.reflex.chance ? Math.round(e.reflex.chance * 100) : '?'}%）${b}`;
-  if (e.type === 'reflex') return `⚡ <b>${nm(e.player)}</b> 自动闪避成功（成功率 ${Math.round((e.chance || 0) * 100)}%，剩 ${e.left} 次）`;
-  if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b> 闪避失败（掷出 ${e.roll}，成功率 ${Math.round(e.chance * 100)}%，剩 ${e.left} 次）`;
-  if (e.type === 'move') return `${nm(e.player)} 快速移动`;
-  if (e.type === 'ko') return `☠️ <b>${nm(e.player)}</b> 倒下`;
-  if (e.type === 'start') return '开打！谁先画好谁先出招';
-  if (e.type === 'end') return '结束：' + esc(e.why);
+  const b = e.breakdown ? `<div class=bd>detail ${e.detail} · shapes ${e.breakdown.shapes} · segments ${e.breakdown.segments} · colours ${e.breakdown.colors} · gradients ${e.breakdown.gradients} · info ${e.breakdown.info_bytes}B${e.breakdown.notes && e.breakdown.notes.length ? ' · ⚠ ' + esc(e.breakdown.notes.join('; ')) : ''}</div>` : '';
+  if (e.type === 'attack') return `<b>${nm(e.player)}</b> launches "${esc(e.name)}": power ${e.power}, blast ${e.radius}, lands in ${(e.land - e.launch).toFixed(1)} s${b}`;
+  if (e.type === 'impact') return e.hits.length ? `💥 "${esc(e.name)}" hits ` + e.hits.map(h => `<b>${nm(h.id)}</b> -${h.damage}${h.blocked ? ' (blocked ' + h.blocked + ')' : ''}`).join(', ') : `💨 "${esc(e.name)}" misses`;
+  if (e.type === 'defend') return `<b>${nm(e.player)}</b> raises "${esc(e.name)}": blocks ${Math.round(e.block * 100)}% for 12 s${b}`;
+  if (e.type === 'dodge') return `<b>${nm(e.player)}</b> dodges with "${esc(e.name)}" (${e.step} max), stores ${e.reflex ? e.reflex.charges : 0} auto-dodges at ${e.reflex && e.reflex.chance ? Math.round(e.reflex.chance * 100) : '?'}%${b}`;
+  if (e.type === 'reflex') return `⚡ <b>${nm(e.player)}</b> auto-dodges (${Math.round((e.chance || 0) * 100)}% chance, ${e.left} left)`;
+  if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b>'s auto-dodge fails (rolled ${e.roll}, chance ${Math.round(e.chance * 100)}%, ${e.left} left)`;
+  if (e.type === 'melee') return e.hit ? `👊 <b>${nm(e.player)}</b> lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
+  if (e.type === 'move') return `${nm(e.player)} steps`;
+  if (e.type === 'ko') return `☠️ <b>${nm(e.player)}</b> is knocked out`;
+  if (e.type === 'start') return 'Fight! Whoever finishes drawing first strikes first';
+  if (e.type === 'end') return 'Over: ' + esc(e.why);
   return esc(e.type);
 }
 function pushFeed(e) {
@@ -396,14 +572,16 @@ function pushFeed(e) {
 async function apply(e, fx) {
   const f = F.get(e.player);
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
-  if (e.to && f) { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
-  if (e.type === 'attack') await launch(e, fx);
-  else if (e.type === 'impact') land(e, fx);
-  else if (e.type === 'defend' && f) { await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} 架起「${e.name}」`, 1100); }
-  else if (e.type === 'dodge' && f && fx) callout(`${f.p.name} 闪避「${e.name}」`, 900);
-  else if (e.type === 'reflex' && f && fx) { moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} 自动闪避！`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
-  else if (e.type === 'reflex_fail' && f && fx) { callout(`❌ ${f.p.name} 闪避失败！`, 1000); f.shake = 1; floatNum(f, '闪避失败', 'blk'); }
-  else if (e.type === 'ko' && f) { setHP(f, 0); if (fx) callout(`☠️ ${f.p.name} 倒下`, 1600); }
+  if (e.to && f && e.type !== 'melee') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
+  if (fx) commentate(e);
+  if (e.type === 'melee') melee(e, fx);
+  else if (e.type === 'attack') { await launch(e, fx); if (fx) sfx.launch(); }
+  else if (e.type === 'impact') { land(e, fx); if (fx) sfx.boom(e.hits.length ? 1 : .3); }
+  else if (e.type === 'defend' && f) { if (fx) sfx.shield(); await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} raises "${e.name}"`, 1100); }
+  else if (e.type === 'dodge' && f && fx) callout(`${f.p.name} dodges!`, 900);
+  else if (e.type === 'reflex' && f && fx) { moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} auto-dodges!`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
+  else if (e.type === 'reflex_fail' && f && fx) { callout(`❌ ${f.p.name}'s dodge fails!`, 1000); f.shake = 1; floatNum(f, 'DODGE FAILED', 'blk'); }
+  else if (e.type === 'ko' && f) { setHP(f, 0); if (fx) callout(`${f.p.name} is down!`, 1600); }
   else if (e.type === 'end') showWinner();
   if (e.svg) spray(e.svg);
   pushFeed(e);
@@ -411,39 +589,42 @@ async function apply(e, fx) {
 function showWinner() {
   if (winDone || !S || S.status !== 'over') return; winDone = true;
   const w = S.players.find(p => p.id === S.winner); const b = $('banner');
-  b.innerHTML = (w ? `🏆 ${esc(w.name)} 获胜` : '平手') + `<small>${esc(w ? w.agent + ' · ' : '')}${esc(S.why || '')}</small>`; b.style.display = 'block';
+  b.innerHTML = (w ? `🏆 ${esc(w.name)} wins` : 'Draw') + `<small>${esc(w ? w.agent + ' · ' : '')}${esc(S.why || '')}</small>`; b.style.display = 'block';
   setTimeout(() => { b.style.display = 'none'; }, 6000);
   const f = w && F.get(w.id);
   if (f) { camFocus = f.g.position.clone(); camFocusT = 5; f.win = true; for (let i = 0; i < 4; i++) setTimeout(() => spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 3.5, 0)), glowTex, 40, 4, 1.4), i * 350); }
 }
 function hud(s) {
   for (const p of s.players) {
-    const f = F.get(p.id); if (!f) continue;
-    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? '出局' : (p.ready_in > 0 ? `收招 ${Math.ceil(p.ready_in)}s` : '✏️ 作画中…') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges} ${p.auto_dodge_chance ? Math.round(p.auto_dodge_chance * 100) + '%' : ''}` : '');
+    const f = F.get(p.id); if (!f) continue; f.live = p;
+    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? 'out' : (p.ready_in > 0 ? `recovering ${Math.ceil(p.ready_in)}s` : '✏️ drawing…') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges} ${p.auto_dodge_chance ? Math.round(p.auto_dodge_chance * 100) + '%' : ''}` : '');
   }
-  $('status').textContent = REPLAY ? '重播中' : s.status === 'countdown' ? `人到齐了，${Math.ceil(s.starts_in)} 秒后开打` : ({waiting: `等待对手 ${s.players.length}/${s.size}`, fighting: '即时对战中', over: '已结束'}[s.status] || s.status);
-  if (!REPLAY && s.status === 'countdown') callout(`${Math.ceil(s.starts_in)}`, 900); else if (!REPLAY && s.status === 'fighting' && !hud.go) { hud.go = true; if (s.events_total <= 2) callout('开打！', 1200); }
-  $('timer').hidden = REPLAY || s.ends_in == null || s.status === 'countdown'; if (s.ends_in != null) $('timer').textContent = `剩 ${Math.max(0, Math.round(s.ends_in))} 秒`;
+  $('status').textContent = REPLAY ? 'Replay' : s.status === 'countdown' ? `Fighters ready, starting in ${Math.ceil(s.starts_in)} s` : ({waiting: `Waiting for fighters ${s.players.length}/${s.size}`, fighting: 'Live', over: 'Finished'}[s.status] || s.status);
+  if (!REPLAY && s.status === 'countdown') { const n = Math.ceil(s.starts_in); if (n !== hud.last) { hud.last = n; if (n <= 5) { mega(String(n), .8); sfx.tick(); } } }
+  else if (!REPLAY && s.status === 'fighting' && !hud.go) { hud.go = true; if (s.events_total <= 3) { mega('FIGHT!'); sfx.horn(); cast('And we are LIVE! Fighters, start drawing!', 3200, true); sfx.roar(1); crowdHype(1); } }
+  $('clock').textContent = s.status === 'fighting' && s.ends_in != null && !REPLAY ? Math.max(0, Math.round(s.ends_in)) : s.status === 'countdown' ? Math.ceil(s.starts_in) : '∞';
+  $('timer').hidden = true;
   $('replay').hidden = !(s.status === 'over' && !REPLAY);
+  board();
 }
 let busy = false;
 async function poll() {
   if (busy) return; busy = true;
   try {
     const s = await (await fetch(`/arena/${ROOM}/state?since=${nEv}`, {cache: 'no-store'})).json();
-    if (s.err || s.mode !== 'realtime') { $('status').textContent = s.err ? '找不到这个擂台' : '这场是旧版回合制，请看 2D 版'; busy = false; return; }
+    if (s.err || s.mode !== 'realtime') { $('status').textContent = s.err ? 'No such match' : 'This match used the old turn-based rules'; busy = false; return; }
     S = s; off = s.now - Date.now() / 1000; await ensureFighters(s);
     const first = nEv === 0;
     for (const e of s.events) await apply(e, !first);   // first load: rebuild the present silently
     nEv = s.events_total;
     if (first) for (const p of s.players) { const f = F.get(p.id); if (f) { setHP(f, p.hp); if (p.x != null) { f.at.copy(V(p.x, p.z)); f.base.copy(f.at); f.g.position.copy(f.at); } } }
     hud(s); if (s.status === 'over') showWinner();
-  } catch (err) { $('status').textContent = '连线中…'; }
+  } catch (err) { $('status').textContent = 'Connecting…'; }
   busy = false;
 }
 async function replay() {   // fetch the whole match once, then play it back on a virtual clock
   const s = await (await fetch(`/arena/${ROOM}/state`, {cache: 'no-store'})).json();
-  if (s.err || s.mode !== 'realtime') { $('status').textContent = '无法重播'; return; }
+  if (s.err || s.mode !== 'realtime') { $('status').textContent = 'Cannot replay this match'; return; }
   S = s; await ensureFighters(s); hud(s);
   const ev = s.events; if (!ev.length) return;
   replayClock = ev[0].ts;
@@ -452,12 +633,12 @@ async function replay() {   // fetch the whole match once, then play it back on 
     const t = performance.now(); replayClock += Math.min(.1, (t - last) / 1000); last = t;
     if (i < ev.length && ev[i].ts - replayClock > 3) replayClock = ev[i].ts - 1;   // skip quiet stretches
     while (i < ev.length && ev[i].ts <= replayClock) await apply(ev[i++], true);
-    if (i < ev.length) setTimeout(step, 50); else { nEv = ev.length; $('status').textContent = '重播完毕'; }
+    if (i < ev.length) setTimeout(step, 50); else { nEv = ev.length; $('status').textContent = 'Replay finished'; }
   };
   step();
 }
-$('feedh').onclick = () => { $('feed').classList.toggle('closed'); $('feedt').textContent = $('feed').classList.contains('closed') ? '展开' : '收起'; };
-if (innerWidth < 640) { $('feed').classList.add('closed'); $('feedt').textContent = '展开'; }
+$('feedh').onclick = () => { $('feed').classList.toggle('closed'); $('feedt').textContent = $('feed').classList.contains('closed') ? 'Show' : 'Hide'; };
+
 if (REPLAY) replay(); else { poll(); setInterval(() => { if (!S || S.status !== 'over') poll(); }, 1000); }
 
 // ---------- figure animation ----------
@@ -507,6 +688,23 @@ function animate(f, dt, t) {
   const bounce = Math.abs(Math.cos(ph)) * .09 * run;
   f.hips.position.y = 1.05 - cur.crouch * .9 + bounce + breathe * .012 * (1 - run) + (cur.jump || 0);
   f.torso.scale.set(1 + breathe * .01, 1 + breathe * .02, 1 + breathe * .01);
+  // fists and feet: fast strikes drawn straight over the smoothed pose
+  if (f.mel) {
+    f.mel.t += dt; const dur = f.mel.kind === 'kick' ? .55 : .36, x = f.mel.t / dur;
+    if (x >= 1) f.mel = null;
+    else {
+      const w = x < .35 ? ease(x / .35) : 1 - ease((x - .35) / .65);   // snap out, ease back
+      if (f.mel.kind === 'punch') {
+        const arm = f.mel.side ? R : L, other = f.mel.side ? L : R, sgn = f.mel.side ? 1 : -1;
+        arm.sh.rotation.x += (-1.55 - arm.sh.rotation.x) * w; arm.sh.rotation.z += (sgn * .05 - arm.sh.rotation.z) * w; arm.el.rotation.x += (-.05 - arm.el.rotation.x) * w;
+        other.sh.rotation.x += (-1.1 - other.sh.rotation.x) * w * .7; other.el.rotation.x += (-1.6 - other.el.rotation.x) * w * .7;
+        f.hips.rotation.y += sgn * .55 * w; f.hips.rotation.x += .12 * w;
+      } else {
+        RL.hp.rotation.x += (-1.55 - RL.hp.rotation.x) * w; RL.kn.rotation.x += (.1 - RL.kn.rotation.x) * w; LL.kn.rotation.x += .35 * w;
+        f.hips.rotation.x += -.3 * w; L.sh.rotation.z += -.9 * w; R.sh.rotation.z += .9 * w; L.sh.rotation.x += -.4 * w; R.sh.rotation.x += .3 * w;
+      }
+    }
+  }
   // cape: spring that trails the motion
   const capeT = .15 + run * .75 + sp * .04 + .25 * Math.abs(f.hitX);
   f.capeV += ((capeT - f.capeA) * 40 - f.capeV * 6) * dt; f.capeA += f.capeV * dt; f.capeP.rotation.x = f.capeA + Math.sin(t * 2.3 + f.phase * .2) * .04;
@@ -525,7 +723,9 @@ const clock = new THREE.Clock(); const baseTarget = new THREE.Vector3(0, 1.6, 0)
 const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THREE.MeshBasicMaterial({color: 0xff4fd8, transparent: true, opacity: .55, side: THREE.DoubleSide, toneMapped: false}));
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime, now = clockNow();
+  const rawDt = Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
+  crowdTick(rawDt, t);
+  if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
   for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
   for (const pr of P.values()) {   // position each projectile by the real clock
     const k = Math.min(1, Math.max(0, (now - pr.e.launch) / (pr.e.land - pr.e.launch)));
@@ -549,7 +749,11 @@ renderer.setAnimationLoop(() => {
     f.tag.style.left = sp.x + 'px'; f.tag.style.top = sp.y + 'px'; f.tag.style.display = sp.vis ? '' : 'none';
   }
   const mp = motes.geometry.attributes.position; for (let i = 1; i < mp.count * 3; i += 3) { mp.array[i] -= dt * .6; if (mp.array[i] < 0) mp.array[i] = 14; } mp.needsUpdate = true;
-  if (camFocusT > 0 && camFocus) { camFocusT -= dt; controls.target.lerp(camFocus.clone().setY(1.6), .05); } else controls.target.lerp(baseTarget, .03);
+  if (camFocusT > 0 && camFocus) { camFocusT -= rawDt; controls.target.lerp(camFocus.clone().setY(1.6), .06); } else controls.target.lerp(baseTarget, .03);
+  if (performance.now() > userCamUntil) {   // director: close-up for brawls and knock-outs, wide otherwise
+    const want = performance.now() < closeUntil ? 9.5 : 15; directorDist += (want - directorDist) * Math.min(1, rawDt * 1.6);
+    const off = camera.position.clone().sub(controls.target); off.setLength(directorDist); camera.position.copy(controls.target).add(off);
+  }
   controls.update();
   for (const o of occluders) { if (o.material.opacity < 1) { o.material.opacity = Math.min(1, o.material.opacity + dt * 2); if (o.material.opacity >= 1) { o.material.transparent = false; o.material.needsUpdate = true; } } }
   for (const f of F.values()) {   // safety net: fade anything standing between the camera and a fighter
