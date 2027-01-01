@@ -412,7 +412,7 @@ RULES = dict(
           'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. Only works if the target is ALREADY within %.1f of you (farther away you get 409 "too far": walk in with /arena/move first). Within that distance you automatically run the last bit straight at them (your x, z change), then hit. '
           'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 4 s, costs 1 stamina; kick: 6 + 3 x detail/100, every 7 s, costs 2 stamina and knocks them back 1.2. '
           'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
-          'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Strike cooldown (melee_in) is separate from the drawing cooldown.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
+          'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Punch and kick share ONE strike cooldown (melee_in): after a kick you wait 7 s before any strike, after a punch 4 s. It is separate from the drawing cooldown. The reply gives the roll, so a miss is explained.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
           'Referee: if two fighters stay within %.1f of each other for %d s with no move from either, they scuffle: a harmless jab (0 damage) or a shove that pushes both %.1f apart (the only effect is on positions). Events of type "scuffle".' % (SCUFFLE_DIST, SCUFFLE_IDLE, SCUFFLE_PUSH),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
@@ -508,7 +508,7 @@ def handle(method, path, qs, body, headers, ip):
             dist = math.hypot(foe['x'] - me['x'], foe['z'] - me['z'])
             if dist > MELEE_REACH: _save(st); return 409, {'err': 'too far: %.1f (strikes reach %.1f; move closer first)' % (dist, MELEE_REACH), 'distance': round(dist, 2)}, None
             e = _melee(st, me, kind, foe); _tick(st); _save(st)
-            return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
+            return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
                              x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:

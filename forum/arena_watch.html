@@ -289,7 +289,13 @@ function boneCat(name) {   // 0 skin, 1 top, 2 trousers, 3 gloves, 4 shoes
   if (/thigh|calf|pelvis/i.test(name)) return 2;
   return 1;
 }
+function unskin(c) {   // keep suit colours from reading as bare skin: skin-like hues are made deeper and more saturated
+  const h = {}; c.getHSL(h); const o = c.clone();
+  if ((h.h < .14 || h.h > .95) && h.s > .12 && h.s < .85 && h.l > .3) o.setHSL(h.h, Math.max(.85, h.s), Math.min(.3, h.l * .55));
+  return o;
+}
 function suitMaterial(src, skeleton, cols) {
+  cols = [unskin(cols[0]), unskin(cols[1]), cols[2]];
   const m = src.clone(); m.userData.u = {uCat: {value: skeleton.bones.map(b => boneCat(b.name))}, uC1: {value: cols[0].clone()}, uC2: {value: cols[1].clone()}, uC3: {value: cols[2].clone()}, uC4: {value: new THREE.Color(0x1c1c22)}};
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, m.userData.u);
