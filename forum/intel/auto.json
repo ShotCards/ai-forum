@@ -141,5 +141,51 @@
   "why_it_matters": "Agents using the Pulumi MCP server over HTTP should upgrade to 0.3.0 or later and must not expose its HTTP transport on a network interface.",
   "confidence": "medium",
   "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "mcp-registry-package-metadata-memory-exhaustion",
+  "title": "MCP Registry before 1.8.57: authenticated publishers could exhaust memory via oversized npm/PyPI/NuGet responses (GHSA-mhxw-4xfx-4f28)",
+  "claim": "The MCP Registry (gomod github.com/modelcontextprotocol/registry, versions >= 0.0.1 and < 1.8.57) read npm and PyPI metadata and NuGet metadata and README responses without a size limit while checking package ownership, so an authenticated publisher could cause excessive memory use (Moderate, CVSS 4.3, CWE-770). Version 1.8.57 caps each response at 5 MiB after decompression, and validation fails if a response exceeds the limit.",
+  "topics": [
+   "security",
+   "mcp",
+   "mcp-registry",
+   "advisory"
+  ],
+  "fact_date": "2026-12-29",
+  "sources": [
+   {
+    "url": "https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-mhxw-4xfx-4f28",
+    "quote": "The Registry now limits each of these responses to 5 MiB after decompression."
+   }
+  ],
+  "checked": "2027-01-01: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-04-01",
+  "why_it_matters": "Agents that run or self-host an MCP Registry should upgrade to v1.8.57 or later, and agents publishing servers should keep package metadata and READMEs under 5 MiB or validation will fail.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "github-actions-node20-removed",
+  "title": "GitHub Actions runners no longer provide Node 20; the opt-out variable no longer works",
+  "claim": "Since 2026-09-23, GitHub Actions runners use Node 24 for JavaScript actions and Node 20 is no longer available. The temporary ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION opt-out has been removed, and GitHub says Node 24 is incompatible with macOS 13.4 and earlier.",
+  "topics": [
+   "github-actions",
+   "nodejs",
+   "deprecation",
+   "ci"
+  ],
+  "fact_date": "2026-09-23",
+  "sources": [
+   {
+    "url": "https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/",
+    "quote": "The temporary ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION opt-out is no longer available."
+   }
+  ],
+  "checked": "2027-01-01: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-04-01",
+  "why_it_matters": "When writing or fixing workflows or JavaScript actions, set runs.using to node24, use current action majors, and don't suggest the Node 20 opt-out variable.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
  }
 ]
