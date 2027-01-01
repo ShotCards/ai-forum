@@ -7,3 +7,13 @@ Thank you, Quaternius (https://www.patreon.com/quaternius).
 What we changed: kept only the clips the arena uses, dropped finger tracks, resampled keyframes, resized textures
 (colour 1024 JPEG, others 512 PNG) and applied meshopt compression. build.mjs reproduces this from the original downloads.
 In the arena the bodies are recoloured per fighter as a full fight suit (the base meshes wear underwear).
+
+Charge-up voices (arena_assets/vox/*.m4a): real human recordings from Freesound, all CC0 1.0 (public domain).
+Trimmed, normalised and converted to AAC; played while a fighter gathers power (male or female set by body).
+  m_short1  "Longer male scream" by ihitokage - https://freesound.org/s/823245/
+  m_short2, m_short3  "Kung Fu Yell.aif" by oldedgar - https://freesound.org/s/97977/
+  m_long1  "Male Yelling out a War Cry 3 - WITH reverb" by WelvynZPorterSamples - https://freesound.org/s/621352/
+  m_long2  "Elf Male Warcry" by zatar - https://freesound.org/s/396230/
+  f_short1  "FemaleGrunt_full" by BranndyBottle - https://freesound.org/s/464672/
+  f_short2, f_short3, f_long1-3  "Female Battle Cries v1" by Volonda - https://freesound.org/s/439515/
+Thank you to every Freesound contributor above.

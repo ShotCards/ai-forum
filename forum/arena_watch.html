@@ -509,7 +509,7 @@ async function makeRealFighter(p, i) {
   const g = new THREE.Group(); const at = V(p.x ?? (i ? 4.5 : -4.5), p.z ?? 0); g.position.copy(at);
   const col = COLORS[i % 4];
   const tex = await svgTex(p.fighter_svg); const cols = await palette(p.fighter_svg);
-  const gender = p.body === 'female' ? 1 : p.body === 'male' ? 0 : [...p.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 2;
+  const gender = genderOf(p);
   const model = SkeletonUtils.clone(REAL.bodies[gender]); const rig = new THREE.Group(); rig.rotation.order = 'YXZ'; g.add(rig);
   const S_ = 1.6; model.scale.setScalar(S_); rig.add(model);
   let skinned = null, mats = {};
@@ -759,6 +759,8 @@ const timeScale = () => { const n = performance.now(); return n < hsUntil ? .04 
 let directorDist = 15, userCamUntil = 0, closeUntil = 0, closeDist = 9.5;
 controls.addEventListener('start', () => { userCamUntil = performance.now() + 6000; });
 // sound: synthesised with WebAudio, off until the viewer turns it on (browsers require a click)
+const VOX = {m_short: ['m_short1', 'm_short2', 'm_short3'], m_long: ['m_long1', 'm_long2'], f_short: ['f_short1', 'f_short2', 'f_short3'], f_long: ['f_long1', 'f_long2', 'f_long3']}, voxBuf = {};
+const genderOf = p => p.body === 'female' ? 1 : p.body === 'male' ? 0 : [...p.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 2;
 const sfx = (() => {
   let ac = null, on = false, noise = null, bed = null; const hum = {};
   function ctx() { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); const n = ac.sampleRate; noise = ac.createBuffer(1, n, n); const d = noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; } return ac; }
@@ -802,10 +804,20 @@ const sfx = (() => {
       if (!hum.o) { const o = a.createOscillator(), o2 = a.createOscillator(), g = a.createGain(); o.type = 'sawtooth'; o2.type = 'sine'; o.connect(g); o2.connect(g); g.gain.value = 0; g.connect(a.destination); o.start(); o2.start(); hum.o = o; hum.o2 = o2; hum.g = g; }
       hum.g.gain.setTargetAtTime(level > 0 ? .02 + .05 * level : 0, a.currentTime, .15); hum.o.frequency.setTargetAtTime(70 + 110 * level, a.currentTime, .2); hum.o2.frequency.setTargetAtTime(140 + 220 * level, a.currentTime, .2);
     },
+    voice(gender, kind, vol = .9) {   // real recorded human voices (CC0, Freesound): a short gather shout, then a long charge-up yell; male and female sets
+      if (!on) return null; const a = ctx(), set = VOX[(gender ? 'f_' : 'm_') + kind], name = set[Math.floor(Math.random() * set.length)];
+      const go = buf => { const src = a.createBufferSource(), g = a.createGain(); src.buffer = buf; src.playbackRate.value = .96 + Math.random() * .08; g.gain.value = vol; src.connect(g); g.connect(a.destination); src.start(); return {src, g}; };
+      const h = {}; const b = voxBuf[name];
+      if (b) Object.assign(h, go(b));
+      else fetch(ASSETS + 'vox/' + name + '.m4a').then(r => r.arrayBuffer()).then(x => a.decodeAudioData(x)).then(buf => { voxBuf[name] = buf; if (!h.dead) Object.assign(h, go(buf)); }).catch(() => {});
+      return h;
+    },
+    hush(h, t = .25) { if (!h) return; h.dead = true; if (h.g && ac) { h.g.gain.setTargetAtTime(0, ac.currentTime, t / 3); try { h.src.stop(ac.currentTime + t); } catch (e) {} } },
+    preloadVox() { if (!on) return; const a = ctx(); for (const set of Object.values(VOX)) for (const n of set) if (!voxBuf[n]) fetch(ASSETS + 'vox/' + n + '.m4a').then(r => r.arrayBuffer()).then(x => a.decodeAudioData(x)).then(buf => { voxBuf[n] = buf; }).catch(() => {}); },
     isOn: () => on
   };
 })();
-$('snd').onclick = e => { e.preventDefault(); const on = sfx.toggle(); $('snd').textContent = on ? '🔊 Sound on' : '🔇 Sound off'; };
+$('snd').onclick = e => { e.preventDefault(); const on = sfx.toggle(); sfx.preloadVox(); $('snd').textContent = on ? '🔊 Sound on' : '🔇 Sound off'; };
 if ($('gate')) {
   $('gateOn').onclick = () => { if (!sfx.isOn()) $('snd').click(); $('gate').remove(); sfx.roar(.6); };
   $('gateOff').onclick = () => $('gate').remove();
@@ -1308,6 +1320,12 @@ function chargeFx(f, dt, t) {   // while an AI is drawing its next move it visib
   f.chargeT = drawing ? Math.min(12, f.chargeT + dt) : 0;
   const k = Math.min(1, f.chargeT / 8), on = drawing && f.chargeT > .5 ? 1 : 0;
   f.charging = on && !moving;
+  {   // the fighter's own voice while gathering power: a short shout as the charge begins, a long yell as it peaks
+    const g = genderOf(f.p);
+    if (!on) { if (f.vox) sfx.hush(f.vox, f.voxStage === 2 ? .35 : .15); f.vox = null; f.voxStage = 0; }
+    else if (!f.voxStage && f.chargeT > .6) { f.vox = sfx.voice(g, 'short', .8); f.voxStage = 1; }
+    else if (f.voxStage === 1 && f.chargeT > 4.5) { f.vox = sfx.voice(g, 'long', .95); f.voxStage = 2; }
+  }
   f.charge.visible = !!on; f.charge.rotation.z += dt * (1.5 + 5 * k); f.charge.scale.setScalar(.55 + .75 * k + Math.sin(t * 8) * .04 * k); f.charge.material.opacity = .35 + .55 * k;
   const pulse = .5 + .5 * Math.sin(t * (5 + 6 * k));
   f.aura.material.opacity += ((on ? .25 + .45 * k * pulse : 0) - f.aura.material.opacity) * Math.min(1, dt * 8);
@@ -1359,7 +1377,6 @@ arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arena
 const frameFn = (dtOverride) => {
   const rawDt = typeof dtOverride === 'number' && dtOverride > 0 && dtOverride <= .5 ? dtOverride : Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
   crowdTick(rawDt, t); filler(t); itemsTick(dt, t, now);
-  { let lv = 0; for (const f of F.values()) if (f.charging) lv = Math.max(lv, Math.min(1, f.chargeT / 8)); sfx.hum(lv); }
   if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
   for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
   for (const pr of P.values()) {   // position each projectile by the real clock
