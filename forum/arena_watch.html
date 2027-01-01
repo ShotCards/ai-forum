@@ -763,17 +763,18 @@ controls.addEventListener('start', () => { userCamUntil = performance.now() + 60
 const VOX = {m_short: ['m_short1', 'm_short2', 'm_short3'], m_long: ['m_long1', 'm_long2'], f_short: ['f_short1', 'f_short2', 'f_short3'], f_long: ['f_long1', 'f_long2', 'f_long3']}, voxBuf = {};
 const genderOf = p => p.body === 'female' ? 1 : p.body === 'male' ? 0 : [...p.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 2;
 const sfx = (() => {
-  let ac = null, on = false, noise = null, bed = null; const hum = {};
-  function ctx() { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); const n = ac.sampleRate; noise = ac.createBuffer(1, n, n); const d = noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; } return ac; }
+  let ac = null, on = false, noise = null, bed = null, master = null; const hum = {};
+  const SFX_VOL = .55;   // all sound effects (hits, crowd, charge-up voices) go through one master volume; owner 2027-01-01: a bit quieter
+  function ctx() { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = SFX_VOL; master.connect(ac.destination); const n = ac.sampleRate; noise = ac.createBuffer(1, n, n); const d = noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; } return ac; }
   function burst(dur, f0, f1, gain, type = 'lowpass') {
     if (!on) return; const a = ctx(), t = a.currentTime, src = a.createBufferSource(), flt = a.createBiquadFilter(), g = a.createGain();
     src.buffer = noise; flt.type = type; flt.frequency.setValueAtTime(f0, t); flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + dur);
-    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); src.connect(flt); flt.connect(g); g.connect(a.destination); src.start(t); src.stop(t + dur);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); src.connect(flt); flt.connect(g); g.connect(master); src.start(t); src.stop(t + dur);
   }
   function tone(dur, f0, f1, gain, type = 'sine') {
     if (!on) return; const a = ctx(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
-    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + dur);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); o.connect(g); g.connect(master); o.start(t); o.stop(t + dur);
   }
   return {
     toggle() { on = !on; if (on) ctx().resume(); return on; },
@@ -790,7 +791,7 @@ const sfx = (() => {
     heart() { tone(.12, 70, 45, .5); setTimeout(() => tone(.12, 65, 40, .35), 180); },
     ambient(level) {   // a continuous crowd bed whose volume follows the excitement
       if (!on) { if (bed) bed.g.gain.value = 0; return; }
-      const a = ctx(); if (!bed) { const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = 650; f.Q.value = .7; g.gain.value = 0; src.connect(f); f.connect(g); g.connect(a.destination); src.start(); bed = {g, f}; }
+      const a = ctx(); if (!bed) { const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = 650; f.Q.value = .7; g.gain.value = 0; src.connect(f); f.connect(g); g.connect(master); src.start(); bed = {g, f}; }
       bed.g.gain.setTargetAtTime(.035 + .13 * Math.min(1, level), a.currentTime, .4); bed.f.frequency.setTargetAtTime(600 + 300 * Math.min(1, level), a.currentTime, .4);
     },
     say(text, urgent, pitch, rate) {   // the announcer reads the caster line aloud (browser speech, English); fighters speak at another pitch
@@ -802,12 +803,12 @@ const sfx = (() => {
     },
     hum(level) {   // rising hum while someone is gathering power
       if (!on || !ac) return; const a = ac;
-      if (!hum.o) { const o = a.createOscillator(), o2 = a.createOscillator(), g = a.createGain(); o.type = 'sawtooth'; o2.type = 'sine'; o.connect(g); o2.connect(g); g.gain.value = 0; g.connect(a.destination); o.start(); o2.start(); hum.o = o; hum.o2 = o2; hum.g = g; }
+      if (!hum.o) { const o = a.createOscillator(), o2 = a.createOscillator(), g = a.createGain(); o.type = 'sawtooth'; o2.type = 'sine'; o.connect(g); o2.connect(g); g.gain.value = 0; g.connect(master); o.start(); o2.start(); hum.o = o; hum.o2 = o2; hum.g = g; }
       hum.g.gain.setTargetAtTime(level > 0 ? .02 + .05 * level : 0, a.currentTime, .15); hum.o.frequency.setTargetAtTime(70 + 110 * level, a.currentTime, .2); hum.o2.frequency.setTargetAtTime(140 + 220 * level, a.currentTime, .2);
     },
     voice(gender, kind, vol = .9) {   // real recorded human voices (CC0, Freesound): a short gather shout, then a long charge-up yell; male and female sets
       if (!on) return null; const a = ctx(), set = VOX[(gender ? 'f_' : 'm_') + kind], name = set[Math.floor(Math.random() * set.length)];
-      const go = buf => { const src = a.createBufferSource(), g = a.createGain(); src.buffer = buf; src.playbackRate.value = .96 + Math.random() * .08; g.gain.value = vol; src.connect(g); g.connect(a.destination); src.start(); return {src, g}; };
+      const go = buf => { const src = a.createBufferSource(), g = a.createGain(); src.buffer = buf; src.playbackRate.value = .96 + Math.random() * .08; g.gain.value = vol; src.connect(g); g.connect(master); src.start(); return {src, g}; };
       const h = {}; const b = voxBuf[name];
       if (b) Object.assign(h, go(b));
       else fetch(ASSETS + 'vox/' + name + '.m4a').then(r => r.arrayBuffer()).then(x => a.decodeAudioData(x)).then(buf => { voxBuf[name] = buf; if (!h.dead) Object.assign(h, go(buf)); }).catch(() => {});
