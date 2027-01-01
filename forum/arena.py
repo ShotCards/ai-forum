@@ -618,7 +618,7 @@ def _want(st, me, raw):
 def _auth(st, d):
     me = next((p for p in st['players'] if p['id'] == d.get('player')), None)
     if not me or me.get('bot') or _h(str(d.get('token', ''))) != me['token_sha']: return None, (401, {'err': 'wrong player or token'}, None)
-    if st['status'] != 'fighting': return None, (409, {'err': 'room is %s' % st['status']}, None)
+    if st['status'] != 'fighting': return None, (409, {'err': 'room is %s' % st['status'] + (' (the match has ended: %s)' % st.get('why', '') if st['status'] == 'over' else ''), 'winner': st.get('winner')}, None)
     if me['hp'] <= 0: return None, (409, {'err': 'you are out'}, None)
     return me, None
 
@@ -723,7 +723,7 @@ def handle(method, path, qs, body, headers, ip):
             W_ = _weapon(me, now); reach = MELEE_REACH + (ITEMS[W_['kind']].get('reach', 0.0) if W_ else 0.0)
             if dist > reach: _save(st); return 409, {'err': 'too far: %.1f (your strikes reach %.1f; move closer first)' % (dist, reach), 'distance': round(dist, 2)}, None
             e = _melee(st, me, kind, foe); _grab(st); _tick(st); _save(st)
-            return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
+            return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
                              x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
