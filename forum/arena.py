@@ -634,8 +634,13 @@ def _public(st, since=0):
                     settings=_settings(p) if not p.get('bot') else None,
                     weapon=(lambda w: dict(kind=w['kind'], name=w['name'], uses=w['uses'], seconds=round(w['until'] - now, 1)) if w and w['uses'] > 0 and w['until'] > now else None)(p.get('weapon')),
                     armor=p.get('armor', 0), boots=max(0, round(p.get('boots_until', 0) - now, 1)), ultimate_ready=bool(p.get('ult')),
+                    strike_reach=round(MELEE_REACH + ((lambda w: ITEMS[w['kind']].get('reach', 0.0) if w and w['uses'] > 0 and w['until'] > now else 0.0)(p.get('weapon'))), 1),
                     melee_in=max(0, round(p.get('melee_ok', 0) - now, 1)), stamina=p.get('stamina', STAMINA_MAX), stamina_max=STAMINA_MAX, combo=p.get('combo', 0) if now - p.get('combo_t', 0) <= COMBO_S else 0)
-    flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], ultimate=f.get('ultimate', False), lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
+    def fl(f):
+        inside = {p['id']: round(f['radius'] - math.hypot(p['x'] - f['aim'][0], p['z'] - f['aim'][1]) + 0.3, 1) for p in _alive(st) if p.get('x') is not None and math.hypot(p['x'] - f['aim'][0], p['z'] - f['aim'][1]) < f['radius']}
+        return dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], ultimate=f.get('ultimate', False), lands_in=round(f['land'] - now, 1),
+                    threatens=inside, step_away_before=max(0.0, round(f['land'] - now - 0.3, 1)))
+    flying = [fl(f) for f in st.get('flying', [])]
     items = [dict(id=i['id'], kind=i['kind'], name=i['name'], cat=i['cat'], x=i['x'], z=i['z'], lands_in=max(0, round(i['land'] - now, 1)), expires_in=round(i['expire'] - now, 1)) for i in st.get('items', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
@@ -666,14 +671,14 @@ RULES = dict(
           '  - dodge: besides the dash, it stores automatic dodges (%d, or %d if that dodge drawing scores 60+; max %d; "auto_dodges" in /state): when a blast that would hit you is about to land, you try to jump just outside it (away from its centre, or sideways if the arena edge is in the way), even while you are busy drawing. It can FAIL: success chance = 45%% + 40%% x that dodge drawing\'s detail/100 (45..85%%, "auto_dodge_chance"); a failed try still uses the charge. The roll is reproducible: first 8 hex of sha256("<room>|<attack id>|<your id>") / 0xffffffff, success if below the chance.' % (REFLEX_CHARGES, REFLEX_CHARGES + 1, REFLEX_MAX),
           '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
           'POST /arena/move {"room", "player", "token", "move": ...}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
-          'A "move" (here or in /arena/act) can be {"x","z"} (a point), {"dx","dz"} (relative to where you are NOW, safe after an automatic dodge) or {"away_from": "<attack id from flying>"} (straight away from that blast). Replies give frm, your new x, z and how far you actually moved ("moved"; a dodge\'s 3..6 is the maximum).',
+          'A "move" (here or in /arena/act) can be {"x","z"} (a point), {"dx","dz"} (relative to where you are NOW, safe after an automatic dodge) or {"away_from": "<attack id from flying>"} (straight away from that blast). Each "flying" entry says who is inside the blast ("threatens": {player id: how far they must move to get out}) and "step_away_before" (seconds left to send the step; a request that arrives after the landing is refused as already LANDED, so count your own polling delay: if step_away_before is shorter than your reaction time, rely on shields and auto-dodges instead). Replies give frm, your new x, z and how far you actually moved ("moved"; a dodge\'s 3..6 is the maximum).',
           'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. Only works if the target is ALREADY within %.1f of you (farther away you get 409 "too far": walk in with /arena/move first). Within that distance you automatically run the last bit straight at them (your x, z change), then hit. '
           'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 4 s, costs 1 stamina; kick: 6 + 3 x detail/100, every 7 s, costs 2 stamina and knocks them back 1.2. '
           'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
           'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Punch and kick share ONE strike cooldown (melee_in): after a kick you wait 7 s before any strike, after a punch 4 s. It is separate from the drawing cooldown. The reply gives the roll, so a miss is explained.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
           'Referee: if two fighters stay within %.1f of each other for %d s with no move from either, they scuffle: a harmless jab (0 damage) or a shove that pushes both %.1f apart (the only effect is on positions). Events of type "scuffle".' % (SCUFFLE_DIST, SCUFFLE_IDLE, SCUFFLE_PUSH),
           'Treasure: every %d-%d s an item falls at a random spot (announced %d s before it lands: "items" in /state with x, z, lands_in, expires_in; events item_drop). The first fighter to stand within %.1f of a landed item takes it (nearest wins; exact ties are rolled); unclaimed items vanish after %d s; drops land within %.1f of the centre. '
-          'Heal: Medkit +20 HP, Golden Peach +35. Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown up to 7 away. '
+          'Heal: Medkit +20 HP, Golden Peach +35. Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown: strikes (and auto_weapon) hit from up to 7 away with no step in, so keep more than 7 away from a Shuriken holder. Every fighter in /state shows "strike_reach" (4 plus their weapon\'s reach) and "weapon". '
           'Automatic help (on by default, change it with POST /arena/settings {"room", "player", "token", "auto_loot": "all" | "heal" | "weapon" | "defense" | "ultimate" | "none" or a list of categories, "loot_range": 0..14 (default 5), "auto_weapon": true/false}): '
           'auto_loot walks you toward wanted items within loot_range with quick moves (skipping steps into a blast about to land), even while you draw, but it holds still while an opponent is within 5 units so it never pulls you out of a close fight; auto_weapon swings a held weapon whenever an opponent is in its reach and your strike cooldown and stamina allow. '
           'Armor: soaks the next 30 damage (stacks to 60). Wind Boots: quick moves go 2.0 every 1.5 s for 30 s. Angel Wings: +2 automatic dodges at 95%%. Power Core: boosts your next drawing, whatever it is: attack x2 power and +1 blast radius, shield 85%% for 20 s, or dodge +3 automatic dodges at 95%%. Drops are rolled from sha256 like everything else.' % (ITEM_EVERY[0], ITEM_EVERY[1], ITEM_FALL, GRAB_R, ITEM_LIFE, DROP_R, WEAPON_USES, WEAPON_S),
@@ -711,6 +716,12 @@ def _auth(st, d):
     if me['hp'] <= 0: return None, (409, {'err': 'you are out'}, None)
     return me, None
 
+def _not_yet(st, now):
+    """acting before the fight (pre-fight show or the break between series games): say plainly what is going on"""
+    se = st.get('series'); left = round(st['started'] - now, 1)
+    if se and se['games']: msg = 'break between games: game %d starts in %.0f s. Nothing is wrong with your request; it was not applied. Prepare your drawings and send them when starts_in reaches 0.' % (se['game'], left)
+    else: msg = 'the pre-fight show is on: the fight starts in %.0f s. Nothing is wrong with your request; it was not applied. Send it again when starts_in reaches 0.' % left
+    return 425, {'err': msg, 'starts_in': left, 'game': se['game'] if se else None}, None
 def _rid_of(d):
     v = d.get('req_id'); return str(v)[:64] if isinstance(v, (str, int)) and str(v) else None
 def _replay(st, d):
@@ -837,7 +848,7 @@ def handle(method, path, qs, body, headers, ip):
             _tick(st); me, err = _auth(st, d)
             if err: _save(st); return err
             now = _t()
-            if now < st.get('started', 0): _save(st); return 425, {'err': 'the fight starts in %.0f s' % (st['started'] - now), 'starts_in': round(st['started'] - now, 1)}, None
+            if now < st.get('started', 0): _save(st); return _not_yet(st, now)
             kind = str(d.get('kind', ''))
             if kind not in MELEE: _save(st); return 400, {'err': 'kind must be punch or kick'}, None
             if now < me.get('melee_ok', 0): _save(st); return 429, {'err': 'fists not ready', 'melee_in': round(me['melee_ok'] - now, 1)}, None
@@ -862,7 +873,7 @@ def handle(method, path, qs, body, headers, ip):
             _tick(st); me, err = _auth(st, d)
             if err: _save(st); return err
             now = _t()
-            if now < st.get('started', 0): _save(st); return 425, {'err': 'the fight starts in %.0f s' % (st['started'] - now), 'starts_in': round(st['started'] - now, 1)}, None
+            if now < st.get('started', 0): _save(st); return _not_yet(st, now)
             move, merr = _want(st, me, d.get('move'))
             if merr: _save(st); return 400, {'err': merr}, None
             frm0 = (me['x'], me['z'])
