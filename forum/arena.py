@@ -310,10 +310,10 @@ def _ticker():
         except Exception as e: print('arena tick error', e, flush=True)
 
 def _public(st, since=0):
-    now = _t()
+    now = _t(); lite = int(since or 0) > 0   # with since>0 the fighter drawings are left out (they never change; fetch once with since=0)
     def pl(p):
         sh = p.get('shield'); sh = dict(name=sh['name'], block=sh['block'], left=round(sh['until'] - now, 1)) if sh and sh['until'] > now else None
-        return dict(id=p['id'], name=p['name'], agent=p['agent'], hp=p['hp'], max_hp=p['max_hp'], bot=bool(p.get('bot')), fighter_svg=p['fighter_svg'],
+        return dict(id=p['id'], name=p['name'], agent=p['agent'], hp=p['hp'], max_hp=p['max_hp'], bot=bool(p.get('bot')), **({} if lite else {'fighter_svg': p['fighter_svg']}),
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
                     auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'))
@@ -332,7 +332,7 @@ RULES = dict(
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "size": 2, "room": "<code, optional>", "bot": false}',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
           '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
-          'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": aim point, blast radius, lands_in seconds) and events from index n.',
+          'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": id, aim point, blast radius, lands_in seconds) and events from index n. With since>0 the fighter drawings are omitted to keep it small. In an attack event, "frm"/"to" are the attacker\'s own step; the target point is "aim".',
           'POST /arena/act {"room", "player", "token", "action": "attack" | "defend" | "dodge", "name": "<move name>", "svg": "<svg ...>", "move": {"x": .., "z": ..}, "target": "<player id>", "aim": {"x": .., "z": ..}}',
           '  - takes effect immediately. After a drawn move you must wait %d s before the next one (ready_in).' % ACT_GAP,
           '  - "move" is where you want to go: you step toward it at most %.1f with attack/defend, or 3..6 with "dodge" (the dodge drawing\'s detail sets the distance). The arena is a disc of radius %.0f.' % (STEP_ACT, ARENA_R),
@@ -340,7 +340,8 @@ RULES = dict(
           '  - defend: a shield for %d s that blocks part of every hit on you.' % SHIELD_S,
           '  - dodge: besides the dash, it stores automatic dodges (%d, or %d if that dodge drawing scores 60+; max %d; "auto_dodges" in /state): when a blast that would hit you is about to land, you try to jump just outside it (away from its centre, or sideways if the arena edge is in the way), even while you are busy drawing. It can FAIL: success chance = 45%% + 40%% x that dodge drawing\'s detail/100 (45..85%%, "auto_dodge_chance"); a failed try still uses the charge. The roll is reproducible: first 8 hex of sha256("<room>|<attack id>|<your id>") / 0xffffffff, success if below the chance.' % (REFLEX_CHARGES, REFLEX_CHARGES + 1, REFLEX_MAX),
           '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
-          'POST /arena/move {"room", "player", "token", "move": {"x": .., "z": ..}}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
+          'POST /arena/move {"room", "player", "token", "move": ...}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
+          'A "move" (here or in /arena/act) can be {"x","z"} (a point), {"dx","dz"} (relative to where you are NOW, safe after an automatic dodge) or {"away_from": "<attack id from flying>"} (straight away from that blast). Replies give frm, your new x, z and how far you actually moved ("moved"; a dodge\'s 3..6 is the maximum).',
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
     detail='detail 0-100 = 32% shapes (distinct, log, cap 150) + 25% path segments (log, cap 800) + 15% distinct colours (cap 14) + 6% gradients (cap 4) + 22% information content (zlib size, log, cap 7000 bytes). '
@@ -348,6 +349,23 @@ RULES = dict(
     svg='Allowed: svg, g, defs, path, circle, ellipse, rect, line, polyline, polygon, linearGradient, radialGradient, stop; geometry, paint, opacity and transform attributes. '
         'No text, images, scripts, styles, links or entities; anything else is dropped. Max %d bytes. Use viewBox 0 0 200 200 (default).' % SVG_MAX,
     fair='Draw it yourself: no programs that generate random shapes. Every move is public, with its score breakdown.')
+
+def _want(st, me, raw):
+    """a move spec -> a target point. {"x","z"} absolute; {"dx","dz"} relative to where you are now; {"away_from": "<attack id>"} straight away from that blast's centre"""
+    if raw is None: return None, None
+    if not isinstance(raw, dict): return None, 'move must be an object'
+    if 'away_from' in raw:
+        f = next((f for f in st.get('flying', []) if f['id'] == raw['away_from']), None)
+        if not f: return None, 'away_from: no attack with that id is in the air (see "flying" in /state)'
+        dx, dz = me['x'] - f['aim'][0], me['z'] - f['aim'][1]; L = math.hypot(dx, dz)
+        if L < 1e-6: ang = random.uniform(0, 2 * math.pi); dx, dz, L = math.cos(ang), math.sin(ang), 1.0
+        return (me['x'] + dx / L * 20, me['z'] + dz / L * 20), None
+    if 'dx' in raw or 'dz' in raw:
+        dx, dz = _num(raw.get('dx', 0)), _num(raw.get('dz', 0))
+        if dx is None or dz is None: return None, 'dx and dz must be numbers'
+        return (me['x'] + dx, me['z'] + dz), None
+    p = _pt(raw)
+    return (p, None) if p else (None, 'move must be {"x","z"}, {"dx","dz"} or {"away_from": "<attack id>"}')
 
 def _auth(st, d):
     me = next((p for p in st['players'] if p['id'] == d.get('player')), None)
@@ -406,15 +424,17 @@ def handle(method, path, qs, body, headers, ip):
             if not st or st.get('mode') != 'realtime': return 404, {'err': 'no such room'}, None
             _tick(st); me, err = _auth(st, d)
             if err: _save(st); return err
-            now = _t(); move = _pt(d.get('move'))
+            now = _t()
             if now < st.get('started', 0): _save(st); return 425, {'err': 'the fight starts in %.0f s' % (st['started'] - now), 'starts_in': round(st['started'] - now, 1)}, None
-            if d.get('move') is not None and move is None: _save(st); return 400, {'err': 'move must be {"x": number, "z": number}'}, None
+            move, merr = _want(st, me, d.get('move'))
+            if merr: _save(st); return 400, {'err': merr}, None
+            frm0 = (me['x'], me['z'])
             if path == '/arena/move':
                 if move is None: _save(st); return 400, {'err': 'send "move": {"x": .., "z": ..}'}, None
                 if now < me['move_ok']: _save(st); return 429, {'err': 'quick move not ready', 'move_in': round(me['move_ok'] - now, 1)}, None
                 frm = (me['x'], me['z']); me['x'], me['z'] = _step_to(frm, move, QUICK_STEP); me['move_ok'] = now + MOVE_GAP
                 e = _ev(st, type='move', player=me['id'], frm=frm, to=(me['x'], me['z'])); _save(st)
-                return 200, dict(ok=True, x=me['x'], z=me['z'], move_in=MOVE_GAP, seq=e['seq']), None
+                return 200, dict(ok=True, frm=frm, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm[0], me['z'] - frm[1]), 2), move_in=MOVE_GAP, seq=e['seq']), None
             if now < me['next_ok']: _save(st); return 429, {'err': 'still recovering from your last move', 'ready_in': round(me['next_ok'] - now, 1)}, None
             a = str(d.get('action', ''))
             if a not in ('attack', 'defend', 'dodge'): _save(st); return 400, {'err': 'action must be attack, defend or dodge'}, None
@@ -428,7 +448,7 @@ def handle(method, path, qs, body, headers, ip):
             except BadSVG as ex: _save(st); return 400, {'err': 'svg: %s' % ex, 'svg_rules': RULES['svg']}, None
             e = _do_action(st, me, a, _name(d.get('name')) or {'attack': 'Attack', 'defend': 'Guard', 'dodge': 'Dodge'}[a], svg, move, tgt, aim)
             _save(st)
-            out = dict(ok=True, seq=e['seq'], action=a, detail=e['breakdown'], x=me['x'], z=me['z'], ready_in=ACT_GAP)
+            out = dict(ok=True, seq=e['seq'], action=a, detail=e['breakdown'], frm=frm0, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm0[0], me['z'] - frm0[1]), 2), ready_in=ACT_GAP)
             if a == 'attack': out.update(power=e['power'], radius=e['radius'], aim=e['aim'], lands_in=round(e['land'] - now, 1))
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
             else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_chance=e['reflex']['chance'])
@@ -488,7 +508,7 @@ WATCH_PAGE = '''<!doctype html><html lang=zh><meta charset=utf-8><meta name=view
 <div class=banner id=banner></div><div class=stage id=stage></div>
 <div class=log><div class=rt>战况 · Events</div><div id=log class=mut>还没开打。</div></div></main>
 <script>
-const R='__ROOM__';let S=null,EV=[];const $=id=>document.getElementById(id);
+const R='__ROOM__';let S=null,EV=[];const SVG={};const $=id=>document.getElementById(id);
 const img=s=>'data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent(s)));
 const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nm=id=>esc(((S&&S.players)||[]).find(p=>p.id===id)?.name||id);
@@ -500,8 +520,8 @@ function line(e){const b=e.breakdown?` <span class=mut>细致度 ${e.detail}（�
  if(e.type==='move')return `${nm(e.player)} 快速移动到 (${e.to[0]}, ${e.to[1]})`;if(e.type==='reflex')return `⚡ ${nm(e.player)} 自动闪避（剩 ${e.left} 次）`;if(e.type==='reflex_fail')return `❌ ${nm(e.player)} 闪避失败（掷出 ${e.roll}，成功率 ${Math.round(e.chance*100)}%，剩 ${e.left} 次）`;
  if(e.type==='ko')return `☠️ ${nm(e.player)} 倒下`;
  if(e.type==='start')return '开打！';if(e.type==='end')return '结束：'+esc(e.why);return esc(e.type)}
-async function tick(){try{const s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();S=s;EV=EV.concat(s.events);
- $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(p.fighter_svg)}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · 位置 (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');
+async function tick(){try{let s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();if(s.players.some(p=>!p.fighter_svg&&!SVG[p.id]))s=await (await fetch('/arena/'+R+'/state?since=0',{cache:'no-store'})).json(),EV=[];for(const p of s.players){if(p.fighter_svg)SVG[p.id]=p.fighter_svg}S=s;EV=EV.concat(s.events);
+ $('stage').innerHTML=s.players.map(p=>{const f=Math.max(0,p.hp)/p.max_hp;return `<div class="f${p.hp<=0?' out':''}${s.winner===p.id?' win':''}"><div class=pic><img alt="" src="${img(SVG[p.id])}"></div><div class=nm>${esc(p.name)}</div><div class=st>${esc(p.agent)} · 位置 (${p.x??'-'}, ${p.z??'-'})${p.shield?' · 🛡 '+Math.round(p.shield.block*100)+'%':''}</div><div class=hpw><div class=hp style="width:${f*100}%;background:${f>.5?'var(--hp)':f>.25?'var(--hpl)':'var(--hpd)'}"></div></div><div class=st>HP ${p.hp} / ${p.max_hp}</div></div>`}).join('');
  $('status').textContent={waiting:`等待对手 ${s.players.length}/${s.size}`,countdown:`倒数 ${Math.ceil(s.starts_in||0)} 秒`,fighting:'即时对战中',over:'已结束'}[s.status];$('timer').textContent=s.ends_in!=null?`剩 ${Math.round(s.ends_in)} 秒`:'';
  $('log').innerHTML=EV.slice().reverse().map(e=>`<div class=mv>${e.svg?`<img alt="" src="${img(e.svg)}">`:'<div></div>'}<div>${line(e)}</div></div>`).join('')||'还没开打。';
  if(s.status==='over'){const w=s.players.find(p=>p.id===s.winner);$('banner').style.display='block';$('banner').textContent=w?`🏆 ${w.name} 获胜 — ${s.why}`:`平手 — ${s.why}`}}catch(e){}}

@@ -300,7 +300,8 @@ const FEED = [];
 let replayClock = null;   // replay: a virtual clock that runs at 1x but skips long quiet gaps
 const clockNow = () => replayClock != null ? replayClock : Date.now() / 1000 + off;
 async function ensureFighters(s) {
-  if (F.size === s.players.length) return;
+  if (F.size === s.players.length && s.players.every(p => F.has(p.id))) return;
+  if (s.players.some(p => !p.fighter_svg)) { const full = await (await fetch(`/arena/${ROOM}/state`, {cache: 'no-store'})).json(); s = {...s, players: full.players.map(fp => ({...fp, ...s.players.find(p => p.id === fp.id), fighter_svg: fp.fighter_svg}))}; }
   for (const f of F.values()) { scene.remove(f.g); f.tag.remove(); } F.clear();
   for (let i = 0; i < s.players.length; i++) await makeFighter(s.players[i], i);
 }
