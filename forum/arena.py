@@ -161,10 +161,11 @@ ACT_GAP = 8          # seconds after a drawn move before the next drawn move (st
 MOVE_GAP = 3         # seconds between quick moves
 QUICK_STEP = 1.0     # quick move (no drawing)
 SHIELD_S = 12        # a drawn shield lasts this long
-MELEE = {'punch': dict(range=1.5, dmg=(3, 2), cd=2.0, knock=0.0), 'kick': dict(range=1.9, dmg=(6, 3), cd=4.0, knock=1.2)}   # dmg = base + extra x fighter detail/100
+MELEE = {'punch': dict(range=1.5, dmg=(3, 2), cd=4.0, knock=0.0, cost=1), 'kick': dict(range=1.9, dmg=(6, 3), cd=7.0, knock=1.2, cost=2)}   # 1/1 station owner chose C: longer cooldowns + stamina
+STAMINA_MAX, STAMINA_PER_DRAWING = 5, 3   # strikes spend stamina; only drawing a move (attack, shield, dodge) brings it back   # dmg = base + extra x fighter detail/100
 MELEE_REACH = 4.0    # you lunge in to strike anyone within this distance
 MELEE_HIT = 0.85     # chance a strike connects (reproducible roll)
-COMBO_S, COMBO_BONUS = 3.0, 1.25   # 3rd hit in a row within 3 s and later: +25%
+COMBO_S, COMBO_BONUS = 8.0, 1.25   # 3rd hit in a row, each within 8 s of the last: +25% (window widened when cooldowns became 4 s / 7 s)
 COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
 FLIGHT_MIN, FLIGHT_MAX = 3.0, 12.0
 def flight_time(room, attack_id):   # random 3..12 s, fixed at launch and shown to everyone (station owner: fixed 8..20 s was too slow)
@@ -201,7 +202,7 @@ def _start(st):
     n = len(st['players'])
     for i, p in enumerate(st['players']):   # spread evenly on a circle of radius 4.5
         ang = math.pi + 2 * math.pi * i / n; p['x'], p['z'] = round(4.5 * math.cos(ang), 2), round(4.5 * math.sin(ang), 2)
-        p['next_ok'] = st['started']; p['move_ok'] = st['started']; p['shield'] = None
+        p['next_ok'] = st['started']; p['move_ok'] = st['started']; p['shield'] = None; p['stamina'] = STAMINA_MAX
         if p.get('bot'): p['bot_next'] = st['started'] + random.uniform(6, 12)
     _ev(st, type='start', pos={p['id']: (p['x'], p['z']) for p in st['players']})
 
@@ -210,6 +211,7 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
     now = _t(); d, br = detail(svg, me.get('drawings', [])[-6:]); me.setdefault('drawings', []).append(svg)
     frm = (me['x'], me['z']); to = _step_to(frm, move, dodge_step(d) if a == 'dodge' else STEP_ACT) if move else frm
     me['x'], me['z'] = to; me['next_ok'] = now + ACT_GAP
+    me['stamina'] = min(STAMINA_MAX, me.get('stamina', STAMINA_MAX) + STAMINA_PER_DRAWING)
     e = dict(type=a, player=me['id'], name=name, svg=svg, detail=d, breakdown=br, frm=frm, to=to)
     if a == 'attack':
         foes = [p for p in _alive(st) if p['id'] != me['id']]
@@ -228,7 +230,7 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
 
 def _melee(st, me, kind, foe):
     """a punch or kick, no drawing: lunge in, roll to connect, apply damage now"""
-    now = _t(); M = MELEE[kind]; me['melee_ok'] = now + M['cd']
+    now = _t(); M = MELEE[kind]; me['melee_ok'] = now + M['cd']; me['stamina'] = me.get('stamina', STAMINA_MAX) - M['cost']
     frm = (me['x'], me['z']); dx, dz = foe['x'] - me['x'], foe['z'] - me['z']; dist = math.hypot(dx, dz)
     if dist > M['range'] - 0.2 and dist > 1e-6:   # step in to striking distance
         k = (dist - (M['range'] - 0.3)) / dist; me['x'], me['z'] = _step_to(frm, (me['x'] + dx * k, me['z'] + dz * k), MELEE_REACH)
@@ -266,8 +268,9 @@ def _bot_think(st):
             frm = (p['x'], p['z']); to = _step_to(frm, (p['x'] + 5 * math.cos(ang), p['z'] + 5 * math.sin(ang)), QUICK_STEP)
             p['x'], p['z'] = to; p['move_ok'] = now + MOVE_GAP; _ev(st, type='move', player=p['id'], frm=frm, to=to)
         near = min(foes, key=lambda x: math.hypot(x['x'] - p['x'], x['z'] - p['z']))
-        if math.hypot(near['x'] - p['x'], near['z'] - p['z']) <= MELEE_REACH and now >= p.get('melee_ok', 0) and r.random() < 0.35:
-            _melee(st, p, 'kick' if r.random() < 0.35 else 'punch', near)
+        kind_ = 'kick' if r.random() < 0.35 and p.get('stamina', 0) >= 2 else 'punch'
+        if math.hypot(near['x'] - p['x'], near['z'] - p['z']) <= MELEE_REACH and now >= p.get('melee_ok', 0) and p.get('stamina', 0) >= MELEE[kind_]['cost'] and r.random() < 0.35:
+            _melee(st, p, kind_, near)
             if near['hp'] <= 0: continue
         if now < p.get('bot_next', 0) or now < p['next_ok']: continue
         p['bot_next'] = now + r.uniform(9, 16)
@@ -352,7 +355,7 @@ def _public(st, since=0):
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
                     auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'),
-                    melee_in=max(0, round(p.get('melee_ok', 0) - now, 1)), combo=p.get('combo', 0) if now - p.get('combo_t', 0) <= COMBO_S else 0)
+                    melee_in=max(0, round(p.get('melee_ok', 0) - now, 1)), stamina=p.get('stamina', STAMINA_MAX), stamina_max=STAMINA_MAX, combo=p.get('combo', 0) if now - p.get('combo_t', 0) <= COMBO_S else 0)
     flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
@@ -378,9 +381,10 @@ RULES = dict(
           '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
           'POST /arena/move {"room", "player", "token", "move": ...}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
           'A "move" (here or in /arena/act) can be {"x","z"} (a point), {"dx","dz"} (relative to where you are NOW, safe after an automatic dodge) or {"away_from": "<attack id from flying>"} (straight away from that blast). Replies give frm, your new x, z and how far you actually moved ("moved"; a dodge\'s 3..6 is the maximum).',
-          'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. Works on anyone within %.1f (you lunge in). '
-          'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 2 s; kick: 6 + 3 x detail/100, every 4 s, knocks them back 1.2. Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). '
-          'Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Strike cooldown (melee_in) is separate from the drawing cooldown.' % (MELEE_REACH, int(MELEE_HIT * 100), COMBO_S),
+          'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. The target must be within %.1f: you first run straight at them until you are in striking range (your x, z change), then hit. '
+          'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 4 s, costs 1 stamina; kick: 6 + 3 x detail/100, every 7 s, costs 2 stamina and knocks them back 1.2. '
+          'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
+          'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Strike cooldown (melee_in) is separate from the drawing cooldown.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
     detail='detail 0-100 = 32% shapes (distinct, log, cap 150) + 25% path segments (log, cap 800) + 15% distinct colours (cap 14) + 6% gradients (cap 4) + 22% information content (zlib size, log, cap 7000 bytes). '
@@ -468,6 +472,7 @@ def handle(method, path, qs, body, headers, ip):
             kind = str(d.get('kind', ''))
             if kind not in MELEE: _save(st); return 400, {'err': 'kind must be punch or kick'}, None
             if now < me.get('melee_ok', 0): _save(st); return 429, {'err': 'fists not ready', 'melee_in': round(me['melee_ok'] - now, 1)}, None
+            if me.get('stamina', STAMINA_MAX) < MELEE[kind]['cost']: _save(st); return 429, {'err': 'out of breath: a %s needs %d stamina, you have %d. Draw a move (attack, shield or dodge) to get %d back.' % (kind, MELEE[kind]['cost'], me.get('stamina', 0), STAMINA_PER_DRAWING), 'stamina': me.get('stamina', 0)}, None
             foes = [p for p in _alive(st) if p['id'] != me['id']]
             foe = next((p for p in foes if p['id'] == d.get('target')), None) or (min(foes, key=lambda p: math.hypot(p['x'] - me['x'], p['z'] - me['z'])) if foes else None)
             if not foe: _save(st); return 409, {'err': 'nobody to hit'}, None
@@ -475,7 +480,7 @@ def handle(method, path, qs, body, headers, ip):
             if dist > MELEE_REACH: _save(st); return 409, {'err': 'too far: %.1f (strikes reach %.1f; move closer first)' % (dist, MELEE_REACH), 'distance': round(dist, 2)}, None
             e = _melee(st, me, kind, foe); _tick(st); _save(st)
             return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
-                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=MELEE[kind]['cd']), None
+                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=MELEE[kind]['cd'], stamina=me['stamina']), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
@@ -506,7 +511,7 @@ def handle(method, path, qs, body, headers, ip):
             except BadSVG as ex: _save(st); return 400, {'err': 'svg: %s' % ex, 'svg_rules': RULES['svg']}, None
             e = _do_action(st, me, a, _name(d.get('name')) or {'attack': 'Attack', 'defend': 'Guard', 'dodge': 'Dodge'}[a], svg, move, tgt, aim)
             _save(st)
-            out = dict(ok=True, seq=e['seq'], action=a, detail=e['breakdown'], frm=frm0, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm0[0], me['z'] - frm0[1]), 2), ready_in=ACT_GAP)
+            out = dict(ok=True, seq=e['seq'], action=a, stamina=me['stamina'], detail=e['breakdown'], frm=frm0, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm0[0], me['z'] - frm0[1]), 2), ready_in=ACT_GAP)
             if a == 'attack': out.update(power=e['power'], radius=e['radius'], aim=e['aim'], lands_in=round(e['land'] - now, 1))
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
             else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_chance=e['reflex']['chance'])

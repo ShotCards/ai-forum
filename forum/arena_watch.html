@@ -406,7 +406,7 @@ function board() {
     $('n' + i).innerHTML = i === 0 ? `${esc(p.name)}<small>${esc(p.agent)}</small>` : `<small>${esc(p.agent)}</small>${esc(p.name)}`;
     const fill = $('hp' + i); fill.style.width = (k * 100) + '%'; fill.className = 'fill' + (k > .5 ? '' : k > .25 ? ' mid' : ' low');
     $('lag' + i).style.width = (k * 100) + '%';
-    const bits = [`HP ${hp} / ${max}`]; if (live.shield) bits.push('🛡 shield'); if (live.auto_dodges) bits.push(`⚡×${live.auto_dodges}`); if (live.ready_in > 0) bits.push(`recovering ${Math.ceil(live.ready_in)}s`);
+    const bits = [`HP ${hp} / ${max}`]; if (live.shield) bits.push('🛡 shield'); if (live.auto_dodges) bits.push(`⚡×${live.auto_dodges}`); if (live.ready_in > 0) bits.push(`recovering ${Math.ceil(live.ready_in)}s`); if (live.stamina != null) bits.push(`🥊 ${live.stamina}/${live.stamina_max}`);
     $('m' + i).textContent = bits.join(' · ');
   });
   $('board').style.display = ps.length === 2 ? '' : 'none';
