@@ -839,9 +839,11 @@ def handle(method, path, qs, body, headers, ip):
             dist = math.hypot(foe['x'] - me['x'], foe['z'] - me['z'])
             W_ = _weapon(me, now); reach = MELEE_REACH + (ITEMS[W_['kind']].get('reach', 0.0) if W_ else 0.0)
             if dist > reach: _save(st); return 409, {'err': 'too far: %.1f (your strikes reach %.1f; move closer first)' % (dist, reach), 'distance': round(dist, 2)}, None
-            e = _melee(st, me, kind, foe); _grab(st); _tick(st)
-            return _remember(st, me, d, 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
-                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']))
+            g0 = (st.get('series') or {}).get('game'); e = _melee(st, me, kind, foe); _grab(st); fhp = foe['hp']; _tick(st)
+            ended = st['status'] == 'over' or (st.get('series') or {}).get('game') != g0   # this blow ended the game (fighters may already be reset for the next one)
+            if ended: _save(st)   # persist first: the reply below must never be able to lose a knockout
+            return _remember(st, me, d, 200, dict(game_over=ended or None, note=('that blow ended the game: see "series" / status in /state' if ended else None), ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
+                             x=me['x'], z=me['z'], target_hp=0.0 if ended and fhp <= 0 else foe['hp'], melee_in=round(max(0.0, me.get('melee_ok', 0) - _t()), 1), stamina=me.get('stamina', STAMINA_MAX)))
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
