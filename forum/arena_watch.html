@@ -666,6 +666,7 @@ function commentate(e) {   // the caster: one line per notable moment
     else if (e.kind === 'kick') { cast(`A crushing kick from ${n(e.player)}! ${n(e.target)} goes flying!`, 3000, true); crowdHype(.6); }
     else cast(`${n(e.player)} lands a jab on ${n(e.target)}.`);
   }
+  else if (e.type === 'move' && e.auto === 'loot') { const it = IM.get(e.item); if (it && !it.called) { it.called = true; cast(`${n(e.player)} dashes for the ${it.e.name.toUpperCase()}!`, 2600); crowdHype(.3); } }
   else if (e.type === 'scuffle') { if (Math.random() < .6) cast(e.kind === 'shove' ? `Shoving match! ${n(e.player)} pushes ${n(e.target)} back!` : `${n(e.player)} flicks a jab, testing the range!`, 2600); crowdHype(.25); }
   else if (e.type === 'ko') { mega('K.O.!', 2.2); slowmo(1.8); screenFlash(.7); sfx.bell(); sfx.roar(1.5); crowdHype(1.5); cast(`IT'S OVER! ${n(e.player)} GOES DOWN!`, 5000, true); closeUntil = performance.now() + 4000; const f = F.get(e.player); if (f) { camFocus = f.g.position.clone(); camFocusT = 4; } }
   for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f && hp > 0 && hp / f.max < .25 && !lowWarned.has(id)) { lowWarned.add(id); setTimeout(() => cast(`${n(id)} is in the DANGER ZONE! ${hp} HP left!`, 3200, true), 1400); } }
@@ -673,7 +674,7 @@ function commentate(e) {   // the caster: one line per notable moment
 function melee(e, fx) {
   const a = F.get(e.player), t = F.get(e.target); if (!a) return;
   moveTo(a, e.to, 24, false); a.mel = {kind: e.kind, t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
-  if (fx && e.weapon && e.hit) callout(`${(ITEM_LOOK[e.weapon] || ['⚔️'])[0]} ${a.p.name} strikes with the ${e.weapon_name.toUpperCase()}!`, 1100);
+  if (fx && e.weapon && e.hit) callout(`${(ITEM_LOOK[e.weapon] || ['⚔️'])[0]} ${a.p.name} strikes with the ${e.weapon_name.toUpperCase()}!${e.auto ? ' (auto)' : ''}`, 1100);
   if (a.real && fx) { if (e.kind === 'kick') a.kickT = 0; else playOnce(a, ['jab', 'cross', 'hook'][(a.punchN = (a.punchN || 0) + 1) % 3], {speed: 1.35}); }
   const land = () => {
     for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f) setHP(f, hp); }
@@ -735,8 +736,8 @@ function line(e) {
   if (e.type === 'dodge') return `<b>${nm(e.player)}</b> dodges with "${esc(e.name)}" (${e.step} max), stores ${e.reflex ? e.reflex.charges : 0} auto-dodges at ${e.reflex && e.reflex.chance ? Math.round(e.reflex.chance * 100) : '?'}%${b}`;
   if (e.type === 'reflex') return `⚡ <b>${nm(e.player)}</b> auto-dodges (${Math.round((e.chance || 0) * 100)}% chance, ${e.left} left)`;
   if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b>'s auto-dodge fails (rolled ${e.roll}, chance ${Math.round(e.chance * 100)}%, ${e.left} left)`;
-  if (e.type === 'melee') return e.hit ? `👊 <b>${nm(e.player)}</b> lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
-  if (e.type === 'move') return `${nm(e.player)} steps`;
+  if (e.type === 'melee') return e.hit ? `${e.weapon ? (ITEM_LOOK[e.weapon] || ['⚔️'])[0] + ' ' : '👊 '}<b>${nm(e.player)}</b>${e.weapon ? ' (' + esc(e.weapon_name) + (e.auto ? ', auto' : '') + ')' : ''} lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
+  if (e.type === 'move') return e.auto === 'loot' ? `${nm(e.player)} steps toward a treasure (auto)` : `${nm(e.player)} steps`;
   if (e.type === 'item_drop') return `🎁 A <b>${esc(e.name)}</b> is falling into the arena!`;
   if (e.type === 'item_pick') return `${(ITEM_LOOK[e.kind] || ['🎁'])[0]} <b>${nm(e.player)}</b> grabs the <b>${esc(e.name)}</b>${e.effect && e.effect.healed != null ? ' (+' + e.effect.healed + ' HP)' : ''}`;
   if (e.type === 'item_gone') return `💨 Nobody took the ${esc(e.name)}; it vanished`;
@@ -766,8 +767,8 @@ async function apply(e, fx) {
   else if (e.type === 'melee') melee(e, fx);
   else if (e.type === 'attack') { await launch(e, fx); if (fx) sfx.launch(); }
   else if (e.type === 'impact') { land(e, fx); if (fx) sfx.boom(e.hits.length ? 1 : .3); }
-  else if (e.type === 'defend' && f) { if (fx) sfx.shield(); await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} raises "${e.name}"`, 1100); }
-  else if (e.type === 'dodge' && f && fx) { callout(`${f.p.name} dodges!`, 900); if (f.real) playOnce(f, 'roll', {speed: 1.5}); }
+  else if (e.type === 'defend' && f) { if (fx && e.ultimate) { mega('MEGA SHIELD!', 1.4); cast(`${f.p.name} burns the POWER CORE on a MEGA SHIELD!`, 3000, true); } if (fx) sfx.shield(); await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} raises "${e.name}"`, 1100); }
+  else if (e.type === 'dodge' && f && fx) { if (e.ultimate) { mega('PHANTOM STEP!', 1.4); cast(`${f.p.name} uses the POWER CORE: three near-perfect auto-dodges!`, 3000, true); } callout(`${f.p.name} dodges!`, 900); if (f.real) playOnce(f, 'roll', {speed: 1.5}); }
   else if (e.type === 'reflex' && f && fx) { if (f.real) playOnce(f, 'roll', {speed: 1.7}); moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} auto-dodges!`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
   else if (e.type === 'reflex_fail' && f && fx) { callout(`❌ ${f.p.name}'s dodge fails!`, 1000); f.shake = 1; floatNum(f, 'DODGE FAILED', 'blk'); }
   else if (e.type === 'ko' && f) { setHP(f, 0); if (fx) callout(`${f.p.name} is down!`, 1600); }
@@ -979,7 +980,7 @@ function gearFx(f, dt, t) {   // what a fighter is carrying, shown on the body
   ease_(G.boots, L.boots > 0 && !f.ko ? .6 + .3 * Math.sin(t * 10) : 0);
   ease_(G.ult, L.ultimate_ready && !f.ko ? .12 + .1 * Math.sin(t * 6) : 0);
   const itEl = f.tag.querySelector('.it');
-  if (itEl) { const bits = []; if (L.weapon) bits.push(`${(ITEM_LOOK[L.weapon.kind] || ['⚔️'])[0]} ${L.weapon.name} ×${L.weapon.uses}`); if (L.armor > 0) bits.push(`🛡️ ${Math.round(L.armor)}`); if (L.boots > 0) bits.push('👟'); if (L.ultimate_ready) bits.push('💥 ULTIMATE READY'); itEl.textContent = bits.join(' · '); }
+  if (itEl) { const bits = []; if (L.weapon) bits.push(`${(ITEM_LOOK[L.weapon.kind] || ['⚔️'])[0]} ${L.weapon.name} ×${L.weapon.uses}`); if (L.armor > 0) bits.push(`🛡️ ${Math.round(L.armor)}`); if (L.boots > 0) bits.push('👟'); if (L.ultimate_ready) bits.push('💥 POWER CORE READY'); itEl.textContent = bits.join(' · '); }
 }
 
 // ---------- filling the quiet moments (cosmetic only: nothing here changes positions by more than 0.6 or deals damage) ----------

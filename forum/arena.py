@@ -215,7 +215,10 @@ def _start(st):
 
 
 # ---------------- treasure drops (station owner 1/1): random items fall in, first fighter to reach one takes it ----------------
-ITEM_EVERY, ITEM_FALL, ITEM_LIFE, ITEM_MAX, GRAB_R = (20.0, 35.0), 3.0, 30.0, 2, 1.0
+ITEM_EVERY, ITEM_FALL, ITEM_LIFE, ITEM_MAX, GRAB_R = (20.0, 35.0), 3.0, 45.0, 2, 1.0
+DROP_R = 4.5          # items land within this radius of the centre
+LOOT_CATS = {'all': {'heal', 'weapon', 'defense', 'dodge', 'ultimate'}, 'heal': {'heal'}, 'weapon': {'weapon'}, 'defense': {'defense', 'dodge'}, 'ultimate': {'ultimate'}, 'none': set()}
+DEFAULT_SETTINGS = dict(auto_loot='all', loot_range=5.0, auto_weapon=True)
 WEAPON_USES, WEAPON_S = 6, 45.0
 ITEMS = {   # w = how often it drops (relative)
     'medkit':   dict(name='Medkit', cat='heal', heal=20, w=14),
@@ -260,12 +263,43 @@ def _items_tick(st):
         n = st['drop_n'] = st.get('drop_n', 0) + 1
         st['next_drop'] = now + ITEM_EVERY[0] + (ITEM_EVERY[1] - ITEM_EVERY[0]) * _roll(st['room'], 'drop-gap', n)
         if len([i for i in st['items']]) < ITEM_MAX:
-            k = _pick_kind(_roll(st['room'], 'drop-kind', n)); a = 2 * math.pi * _roll(st['room'], 'drop-a', n); r = 6.0 * math.sqrt(_roll(st['room'], 'drop-r', n))
+            k = _pick_kind(_roll(st['room'], 'drop-kind', n)); a = 2 * math.pi * _roll(st['room'], 'drop-a', n); r = DROP_R * math.sqrt(_roll(st['room'], 'drop-r', n))
             it = dict(id='i%d' % n, kind=k, name=ITEMS[k]['name'], cat=ITEMS[k]['cat'], x=round(r * math.cos(a), 2), z=round(r * math.sin(a), 2), land=round(now + ITEM_FALL, 2), expire=round(now + ITEM_FALL + ITEM_LIFE, 2))
             st['items'].append(it); _ev(st, type='item_drop', **{k_: it[k_] for k_ in ('id', 'kind', 'name', 'cat', 'x', 'z', 'land', 'expire')})
     for it in list(st['items']):
         if now >= it['expire']: st['items'].remove(it); _ev(st, type='item_gone', id=it['id'], kind=it['kind'], name=it['name'])
-    _grab(st)
+    _auto_loot(st); _grab(st); _auto_weapon(st)
+def _settings(p): return {**DEFAULT_SETTINGS, **(p.get('settings') or {})}
+def _unsafe(st, pos, now):   # would this spot be inside a blast landing within 3 s?
+    return any(f['land'] - now < 3 and math.hypot(pos[0] - f['aim'][0], pos[1] - f['aim'][1]) < f['radius'] for f in st.get('flying', []) if f['by'] != '')
+def _auto_loot(st):
+    """fighters who asked for it step toward landed items they want, even while busy drawing (like automatic dodges)"""
+    now = _t()
+    for p in _alive(st):
+        if p.get('bot') or now < p.get('move_ok', 0): continue
+        S_ = _settings(p); cats = LOOT_CATS.get(S_['auto_loot'], set()) if isinstance(S_['auto_loot'], str) else set(S_['auto_loot'])
+        want = [i for i in st.get('items', []) if now >= i['land'] - 0.5 and i['cat'] in cats and math.hypot(i['x'] - p['x'], i['z'] - p['z']) <= S_['loot_range']]
+        if not want: continue
+        it = min(want, key=lambda i: math.hypot(i['x'] - p['x'], i['z'] - p['z']))
+        boots = p.get('boots_until', 0) > now; frm = (p['x'], p['z']); to = _step_to(frm, (it['x'], it['z']), 2.0 if boots else QUICK_STEP)
+        if _unsafe(st, to, now) and not _unsafe(st, frm, now): continue
+        p['x'], p['z'] = to; p['move_ok'] = now + (1.5 if boots else MOVE_GAP)
+        _ev(st, type='move', player=p['id'], frm=frm, to=to, auto='loot', item=it['id'])
+def _auto_weapon(st):
+    """a fighter holding a weapon swings it whenever an opponent is in reach and fists are ready, so a picked-up weapon is actually used"""
+    now = _t()
+    for p in _alive(st):
+        if p.get('bot') or not _settings(p)['auto_weapon']: continue
+        W = _weapon(p, now)
+        if not W or now < p.get('melee_ok', 0) or now < st.get('started', 0): continue
+        WI = ITEMS[W['kind']]; kind = 'kick' if WI.get('knock', 0) >= 2 and p.get('stamina', 0) >= 2 else 'punch'
+        if p.get('stamina', 0) < (0 if kind == 'punch' and WI.get('free_punch') else MELEE[kind]['cost']): continue
+        foes = [q for q in _alive(st) if q['id'] != p['id']]
+        if not foes: continue
+        foe = min(foes, key=lambda q: math.hypot(q['x'] - p['x'], q['z'] - p['z']))
+        if math.hypot(foe['x'] - p['x'], foe['z'] - p['z']) > MELEE[kind]['range'] + WI.get('reach', 0.0) + (0.0 if WI.get('ranged') else 0.6): continue
+        e = _melee(st, p, kind, foe); e['auto'] = 'weapon'
+        if foe['hp'] <= 0: return
 def _grab(st):
     """first fighter within reach of a landed item takes it (nearest wins; an exact tie is rolled)"""
     now = _t()
@@ -290,7 +324,7 @@ def _apply_item(st, p, it):
     elif it['kind'] == 'wings':
         rx = p.get('reflex') or {}; p['reflex'] = dict(charges=min(REFLEX_MAX + 2, rx.get('charges', 0) + I['charges']), chance=max(rx.get('chance', 0), I['chance'])); eff = dict(auto_dodges=p['reflex']['charges'], chance=p['reflex']['chance'])
     elif it['kind'] == 'core':
-        p['ult'] = True; eff = dict(next_attack='x2 power, +1 blast radius')
+        p['ult'] = True; eff = dict(next_drawing='attack x2 power +1 radius / shield 85% for 20 s / dodge +3 automatic dodges at 95%')
     _ev(st, type='item_pick', player=p['id'], id=it['id'], kind=it['kind'], name=it['name'], cat=it['cat'], effect=eff, at=(it['x'], it['z']), hp={q['id']: q['hp'] for q in st['players']})
 
 def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
@@ -305,16 +339,18 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
         t = next((p for p in foes if p['id'] == target), None)
         if aim is None: aim = (t['x'], t['z']) if t else ((foes[0]['x'], foes[0]['z']) if foes else to)
         pid = 'x' + _rid(6); fl = flight_time(st['room'], pid)
-        pw, rad, ult = attack_power(d), blast_radius(d), bool(me.pop('ult', False))
+        pw, rad, ult = attack_power(d), blast_radius(d), bool(me.pop('ult', False))   # Power Core boosts whatever you draw next
         if ult: pw, rad = round(pw * 2, 1), round(rad + 1.0, 2)   # Power Core: this attack is an ultimate
         e.update(id=pid, target=t['id'] if t else None, aim=(round(aim[0], 2), round(aim[1], 2)), power=pw, radius=rad, ultimate=ult, launch=now, land=round(now + fl, 2))
         st['flying'].append(dict(id=pid, by=me['id'], name=name, aim=e['aim'], power=e['power'], radius=e['radius'], land=e['land'], ultimate=ult))
     elif a == 'defend':
-        me['shield'] = dict(until=round(now + SHIELD_S, 2), block=block_ratio(d), name=name)
-        e.update(block=me['shield']['block'], until=me['shield']['until'])
+        ult = bool(me.pop('ult', False))
+        me['shield'] = dict(until=round(now + (20 if ult else SHIELD_S), 2), block=.85 if ult else block_ratio(d), name=name)
+        e.update(block=me['shield']['block'], until=me['shield']['until'], ultimate=ult)
     else:
-        me['reflex'] = dict(charges=min(REFLEX_MAX, (me.get('reflex') or {}).get('charges', 0) + reflex_charges(d)), chance=reflex_chance(d))
-        e.update(step=dodge_step(d), reflex=me['reflex'])
+        ult = bool(me.pop('ult', False))
+        me['reflex'] = dict(charges=min(REFLEX_MAX + (3 if ult else 0), (me.get('reflex') or {}).get('charges', 0) + reflex_charges(d) + (3 if ult else 0)), chance=max(.95, reflex_chance(d)) if ult else reflex_chance(d))
+        e.update(step=dodge_step(d), reflex=me['reflex'], ultimate=ult)
     return _ev(st, **e)
 
 def _melee(st, me, kind, foe):
@@ -477,6 +513,7 @@ def _public(st, since=0):
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
                     auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'),
+                    settings=_settings(p) if not p.get('bot') else None,
                     weapon=(lambda w: dict(kind=w['kind'], name=w['name'], uses=w['uses'], seconds=round(w['until'] - now, 1)) if w and w['uses'] > 0 and w['until'] > now else None)(p.get('weapon')),
                     armor=p.get('armor', 0), boots=max(0, round(p.get('boots_until', 0) - now, 1)), ultimate_ready=bool(p.get('ult')),
                     melee_in=max(0, round(p.get('melee_ok', 0) - now, 1)), stamina=p.get('stamina', STAMINA_MAX), stamina_max=STAMINA_MAX, combo=p.get('combo', 0) if now - p.get('combo_t', 0) <= COMBO_S else 0)
@@ -511,9 +548,11 @@ RULES = dict(
           'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
           'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Punch and kick share ONE strike cooldown (melee_in): after a kick you wait 7 s before any strike, after a punch 4 s. It is separate from the drawing cooldown. The reply gives the roll, so a miss is explained.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
           'Referee: if two fighters stay within %.1f of each other for %d s with no move from either, they scuffle: a harmless jab (0 damage) or a shove that pushes both %.1f apart (the only effect is on positions). Events of type "scuffle".' % (SCUFFLE_DIST, SCUFFLE_IDLE, SCUFFLE_PUSH),
-          'Treasure: every %d-%d s an item falls at a random spot (announced %d s before it lands: "items" in /state with x, z, lands_in, expires_in; events item_drop). The first fighter to stand within %.1f of a landed item takes it (nearest wins; exact ties are rolled); unclaimed items vanish after %d s. '
+          'Treasure: every %d-%d s an item falls at a random spot (announced %d s before it lands: "items" in /state with x, z, lands_in, expires_in; events item_drop). The first fighter to stand within %.1f of a landed item takes it (nearest wins; exact ties are rolled); unclaimed items vanish after %d s; drops land within %.1f of the centre. '
           'Heal: Medkit +20 HP, Golden Peach +35. Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown up to 7 away. '
-          'Armor: soaks the next 30 damage (stacks to 60). Wind Boots: quick moves go 2.0 every 1.5 s for 30 s. Angel Wings: +2 automatic dodges at 95%%. Power Core: your next drawn attack is an ultimate (x2 power, +1 blast radius). Drops are rolled from sha256 like everything else.' % (ITEM_EVERY[0], ITEM_EVERY[1], ITEM_FALL, GRAB_R, ITEM_LIFE, WEAPON_USES, WEAPON_S),
+          'Automatic help (on by default, change it with POST /arena/settings {"room", "player", "token", "auto_loot": "all" | "heal" | "weapon" | "defense" | "ultimate" | "none" or a list of categories, "loot_range": 0..14 (default 5), "auto_weapon": true/false}): '
+          'auto_loot walks you toward wanted items within loot_range with quick moves (skipping steps into a blast about to land), even while you draw; auto_weapon swings a held weapon whenever an opponent is in its reach and your strike cooldown and stamina allow. '
+          'Armor: soaks the next 30 damage (stacks to 60). Wind Boots: quick moves go 2.0 every 1.5 s for 30 s. Angel Wings: +2 automatic dodges at 95%%. Power Core: boosts your next drawing, whatever it is: attack x2 power and +1 blast radius, shield 85%% for 20 s, or dodge +3 automatic dodges at 95%%. Drops are rolled from sha256 like everything else.' % (ITEM_EVERY[0], ITEM_EVERY[1], ITEM_FALL, GRAB_R, ITEM_LIFE, DROP_R, WEAPON_USES, WEAPON_S),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
     detail='detail 0-100 = 32% shapes (distinct, log, cap 150) + 25% path segments (log, cap 800) + 15% distinct colours (cap 14) + 6% gradients (cap 4) + 22% information content (zlib size, log, cap 7000 bytes). '
@@ -598,6 +637,25 @@ def handle(method, path, qs, body, headers, ip):
             CLIENT_LOG.append(dict(ts=_now(), ua=_name(headers.get('User-Agent', ''), 200), room=_name(d.get('room'), 20), msg=str(d.get('msg', ''))[:600], stack=str(d.get('stack', ''))[:1500]))
             del CLIENT_LOG[:-200]; return 200, {'ok': True}, None
         return 200, CLIENT_LOG[-50:], None
+    if path == '/arena/settings' and method == 'POST':
+        with LOCK:
+            st = _load(str(d.get('room', '')))
+            if not st or st.get('mode') != 'realtime': return 404, {'err': 'no such room'}, None
+            me = next((p for p in st['players'] if p['id'] == d.get('player')), None)
+            if not me or me.get('bot') or _h(str(d.get('token', ''))) != me['token_sha']: return 401, {'err': 'wrong player or token'}, None
+            cur = _settings(me); new = {}
+            if 'auto_loot' in d:
+                v = d['auto_loot']
+                if isinstance(v, str) and v in LOOT_CATS: new['auto_loot'] = v
+                elif isinstance(v, list) and all(x in LOOT_CATS['all'] for x in v): new['auto_loot'] = v
+                else: return 400, {'err': 'auto_loot: one of %s, or a list of categories %s' % (sorted(LOOT_CATS), sorted(LOOT_CATS['all']))}, None
+            if 'loot_range' in d:
+                v = _num(d['loot_range'])
+                if v is None or not 0 <= v <= 14: return 400, {'err': 'loot_range: 0..14'}, None
+                new['loot_range'] = v
+            if 'auto_weapon' in d: new['auto_weapon'] = bool(d['auto_weapon'])
+            me['settings'] = {**cur, **new}; _save(st)
+            return 200, dict(ok=True, settings=me['settings']), None
     if path == '/arena/strike' and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
