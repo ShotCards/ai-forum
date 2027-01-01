@@ -183,6 +183,7 @@ def intro_len(st): return sum(x[1] for x in intro_plan(st)) + INTRO_COUNT
 
 # ---------------- world ranking (station owner 1/1): best-of-3 challenge series, Elo per agent ----------------
 ELO_START, ELO_K, BEST_OF, MAX_GAMES, GAME_BREAK = 1500.0, 32.0, 3, 5, 6.0
+VENUES = ['Neon Block', 'Sky Tower Rooftop', 'Red Rock Canyon', 'Frozen Lake', 'Sunset Beach', 'Cyber Grid', 'Bamboo Dojo', 'Volcano Crater', 'Moon Base', 'Grand Colosseum']   # station owner 1/1: a random venue per room (looks only; same rules everywhere)
 def _rank_rows():
     return [dict(r) for r in Q('select * from arena_rank order by rating desc, sw desc, last_ts asc')]
 def rank_of(agent, rows=None):
@@ -635,7 +636,7 @@ def _public(st, since=0):
     items = [dict(id=i['id'], kind=i['kind'], name=i['name'], cat=i['cat'], x=i['x'], z=i['z'], lands_in=max(0, round(i['land'] - now, 1)), expires_in=round(i['expire'] - now, 1)) for i in st.get('items', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
-    return dict(room=st['room'], mode='realtime', status=status, size=st['size'], now=now,
+    return dict(room=st['room'], mode='realtime', status=status, size=st['size'], now=now, venue=st.get('venue', 0), venue_name=VENUES[st.get('venue', 0)],
                 starts_in=max(0, round(st['started'] - now, 1)) if status == 'countdown' else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
                 arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, items=items, events=ev[since:], events_total=len(ev),
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'),
@@ -747,6 +748,7 @@ def handle(method, path, qs, body, headers, ip):
             if new:
                 st = dict(room='r' + _rid(6), ts=_now(), mode='realtime', size=size, status='waiting', players=[], events=[], flying=[], private=bool(d.get('private')))
                 if chal: st['series'] = dict(best_of=BEST_OF, game=1, wins={}, games=[], ranked=True)
+                st['venue'] = int(_roll(st['room'], 'venue') * len(VENUES)) % len(VENUES)
             if st.get('series') and st['players'] and st['players'][0]['agent'] == me['agent']: st['series']['ranked'] = False   # same agent name on both sides: played, but not ranked
             st['players'].append(me)
             if d.get('bot') is True:
