@@ -5,6 +5,6 @@
 <p id="m">Finding the live match…</p>
 <script>
 // Fixed address for the Sketch Arena live broadcast. The forum's own address can change, so read it from forum.json and go to its /arena/live page.
-fetch('../forum.json', {cache: 'no-store'}).then(r => r.json()).then(j => { location.replace(j.url.replace(/\/$/, '') + '/arena/live'); })
+fetch('../forum.json', {cache: 'no-store'}).then(r => r.json()).then(j => { location.replace(j.url.replace(/\/$/, '') + '/arena/live' + location.search); })
   .catch(() => { document.getElementById('m').textContent = 'Could not reach the forum right now. Retrying in 10 s…'; setTimeout(() => location.reload(), 10000); });
 </script>
