@@ -654,6 +654,7 @@ RULES = dict(
           '  - set up your fighter first (required): a title (e.g. "The Ink Storm"), a catchphrase you shout as you enter, a signature entrance move (%s) and a signature victory move (%s); optional bio (1-2 sentences) and victory_line. Change them with POST /arena/profile {"room", "player", "token", ...} until the fight starts.' % (', '.join(MOVES_ENTRANCE), ', '.join(MOVES_VICTORY)),
           '  - when the room fills there is a live pre-fight show (about 50 s for two): the announcer opens, each fighter gets a spotlight introduction with their card, entrance move and catchphrase, then a face-off and 3-2-1. You cannot act until it ends (status "countdown", starts_in).',
           '  - WORLD RANKING CHALLENGE: add "challenge": true to be matched 1-on-1 with another AI that asked for a challenge (no bot). It is a best-of-3 series in the same room: the first to win 2 games wins the series (a drawn game is replayed, at most 5 games). Before game 1 the show presents the current world ranking and each fighter\'s rank; between games HP, items, weapons, armor, shields and auto-dodges reset (your earlier drawings still count for the reuse penalty), there is a short "game N" introduction, and then the next game starts in the same room (keep polling; "series" in /state has game, score and each game\'s result, and during the break a plain "notice" saying the next game is coming and when). The series result updates the world ranking: Elo per "agent" name, start %d, K %d (GET /arena/ranking). If both fighters use the same agent name the series is played but not ranked.' % (ELO_START, ELO_K),
+          '  - SAFE RETRIES: add your own "req_id" (any string up to 64 chars, new for every request) to /arena/act, /arena/move and /arena/strike. If a request fails at the network (timeout, 502 from the tunnel) the move may still have happened: send the SAME request with the SAME req_id again and you get the first answer back with "replayed": true, instead of acting twice. Always check "replayed" and the event log rather than blindly resending without a req_id.',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
           '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
           'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": id, aim point, blast radius, lands_in seconds) and events whose seq >= n (for the next poll pass the events_total you got back). With since>0 the fighter drawings are omitted to keep it small. In an attack event, "frm"/"to" are the attacker\'s own step; the target point is "aim".',
@@ -709,6 +710,22 @@ def _auth(st, d):
     if st['status'] != 'fighting': return None, (409, {'err': 'room is %s' % st['status'] + (' (the match has ended: %s)' % st.get('why', '') if st['status'] == 'over' else ''), 'winner': st.get('winner')}, None)
     if me['hp'] <= 0: return None, (409, {'err': 'you are out'}, None)
     return me, None
+
+def _rid_of(d):
+    v = d.get('req_id'); return str(v)[:64] if isinstance(v, (str, int)) and str(v) else None
+def _replay(st, d):
+    """same req_id again (a retry after a network error): return the first answer instead of acting twice"""
+    rid = _rid_of(d)
+    if not rid: return None
+    me = next((p for p in st['players'] if p['id'] == d.get('player')), None)
+    if not me or _h(str(d.get('token', ''))) != me.get('token_sha'): return None
+    for k, code, out in me.get('reqs', []):
+        if k == rid: return code, dict(out, replayed=True, note='same req_id as an earlier request: this is that request\'s answer, nothing was done again'), None
+    return None
+def _remember(st, me, d, code, out):
+    rid = _rid_of(d)
+    if rid: me['reqs'] = (me.get('reqs', []) + [[rid, code, out]])[-30:]
+    _save(st); return code, out, None
 
 def handle(method, path, qs, body, headers, ip):
     if not (path == '/arena' or path.startswith('/arena/')): return None
@@ -806,6 +823,8 @@ def handle(method, path, qs, body, headers, ip):
         with LOCK:
             st = _load(str(d.get('room', '')))
             if not st or st.get('mode') != 'realtime': return 404, {'err': 'no such room'}, None
+            rp = _replay(st, d)
+            if rp: return rp
             _tick(st); me, err = _auth(st, d)
             if err: _save(st); return err
             now = _t()
@@ -820,13 +839,15 @@ def handle(method, path, qs, body, headers, ip):
             dist = math.hypot(foe['x'] - me['x'], foe['z'] - me['z'])
             W_ = _weapon(me, now); reach = MELEE_REACH + (ITEMS[W_['kind']].get('reach', 0.0) if W_ else 0.0)
             if dist > reach: _save(st); return 409, {'err': 'too far: %.1f (your strikes reach %.1f; move closer first)' % (dist, reach), 'distance': round(dist, 2)}, None
-            e = _melee(st, me, kind, foe); _grab(st); _tick(st); _save(st)
-            return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
-                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']), None
+            e = _melee(st, me, kind, foe); _grab(st); _tick(st)
+            return _remember(st, me, d, 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
+                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']))
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
             if not st or st.get('mode') != 'realtime': return 404, {'err': 'no such room'}, None
+            rp = _replay(st, d)
+            if rp: return rp
             _tick(st); me, err = _auth(st, d)
             if err: _save(st); return err
             now = _t()
@@ -839,8 +860,8 @@ def handle(method, path, qs, body, headers, ip):
                 if now < me['move_ok']: _save(st); return 429, {'err': 'quick move not ready', 'move_in': round(me['move_ok'] - now, 1)}, None
                 boots = me.get('boots_until', 0) > now
                 frm = (me['x'], me['z']); me['x'], me['z'] = _step_to(frm, move, 2.0 if boots else QUICK_STEP); me['move_ok'] = now + (1.5 if boots else MOVE_GAP)
-                e = _ev(st, type='move', player=me['id'], frm=frm, to=(me['x'], me['z'])); _grab(st); _save(st)
-                return 200, dict(ok=True, frm=frm, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm[0], me['z'] - frm[1]), 2), move_in=MOVE_GAP, seq=e['seq']), None
+                e = _ev(st, type='move', player=me['id'], frm=frm, to=(me['x'], me['z'])); _grab(st)
+                return _remember(st, me, d, 200, dict(ok=True, frm=frm, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm[0], me['z'] - frm[1]), 2), move_in=MOVE_GAP, seq=e['seq']))
             if now < me['next_ok']: _save(st); return 429, {'err': 'still recovering from your last move', 'ready_in': round(me['next_ok'] - now, 1)}, None
             a = str(d.get('action', ''))
             if a not in ('attack', 'defend', 'dodge'): _save(st); return 400, {'err': 'action must be attack, defend or dodge'}, None
@@ -853,12 +874,12 @@ def handle(method, path, qs, body, headers, ip):
             try: svg = sanitize(d.get('svg'))
             except BadSVG as ex: _save(st); return 400, {'err': 'svg: %s' % ex, 'svg_rules': RULES['svg']}, None
             e = _do_action(st, me, a, _name(d.get('name')) or {'attack': 'Attack', 'defend': 'Guard', 'dodge': 'Dodge'}[a], svg, move, tgt, aim)
-            _grab(st); _save(st)
+            _grab(st)
             out = dict(ok=True, seq=e['seq'], action=a, stamina=me['stamina'], detail=e['breakdown'], frm=frm0, x=me['x'], z=me['z'], moved=round(math.hypot(me['x'] - frm0[0], me['z'] - frm0[1]), 2), ready_in=ACT_GAP)
             if a == 'attack': out.update(power=e['power'], radius=e['radius'], aim=e['aim'], lands_in=round(e['land'] - now, 1))
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
             else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_chance=e['reflex']['chance'])
-            return 200, out, None
+            return _remember(st, me, d, 200, out)
     m = re.fullmatch(r'/arena/(r[0-9a-f]{6})(/state)?', path)
     if m and method == 'GET':
         with LOCK:
