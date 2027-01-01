@@ -162,7 +162,11 @@ MOVE_GAP = 3         # seconds between quick moves
 QUICK_STEP = 1.0     # quick move (no drawing)
 SHIELD_S = 12        # a drawn shield lasts this long
 COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
-def flight_time(dist): return round(min(14.0, max(3.0, 3 + 0.7 * dist)), 1)   # projectiles fly 3..14 s, so a watching target can step away
+def flight_time(dist): return round(min(20.0, max(8.0, 8 + 1.2 * dist)), 1)   # 8..20 s (was 3..14: the first AI match showed nobody could react in time)
+REFLEX_CHARGES = 2   # each drawn dodge also grants this many automatic dodges
+REFLEX_MAX = 3
+REFLEX_WINDOW = 1.5  # an automatic dodge fires when a blast that would hit you is this close to landing
+def reflex_step(d): return round(1.5 + 1.5 * d / 100, 2)   # 1.5..3.0
 
 def _load(room):
     rs = Q('select state from arena where room=?', room); return json.loads(rs[0]['state']) if rs else None
@@ -199,7 +203,8 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
         me['shield'] = dict(until=round(now + SHIELD_S, 2), block=block_ratio(d), name=name)
         e.update(block=me['shield']['block'], until=me['shield']['until'])
     else:
-        e.update(step=dodge_step(d))
+        me['reflex'] = dict(charges=min(REFLEX_MAX, (me.get('reflex') or {}).get('charges', 0) + REFLEX_CHARGES), step=reflex_step(d))
+        e.update(step=dodge_step(d), reflex=me['reflex'])
     return _ev(st, **e)
 
 def _bot_think(st):
@@ -257,6 +262,17 @@ def _tick(st):
     if st['status'] == 'fighting':
         _bot_think(st)
         now = _t()
+        for f in sorted([f for f in st['flying'] if f['land'] <= now + REFLEX_WINDOW], key=lambda f: f['land']):   # automatic dodges first
+            done = f.setdefault('reflexed', [])
+            for q_ in _alive(st):
+                rx = q_.get('reflex')
+                if q_['id'] == f['by'] or q_['id'] in done or not rx or rx['charges'] <= 0: continue
+                dx, dz = q_['x'] - f['aim'][0], q_['z'] - f['aim'][1]; dist = math.hypot(dx, dz)
+                if dist >= f['radius']: continue
+                if dist < 1e-6: ang = random.uniform(0, 2 * math.pi); dx, dz = math.cos(ang), math.sin(ang); dist = 1.0
+                frm = (q_['x'], q_['z']); to = _step_to(frm, (q_['x'] + dx / dist * 10, q_['z'] + dz / dist * 10), rx['step'])
+                q_['x'], q_['z'] = to; rx['charges'] -= 1; done.append(q_['id'])
+                _ev(st, type='reflex', player=q_['id'], frm=frm, to=to, against=f['id'], left=rx['charges'])
         for f in sorted([f for f in st['flying'] if f['land'] <= now], key=lambda f: f['land']):
             st['flying'].remove(f); _land(st, f)
             if len(_alive(st)) <= 1: break
@@ -282,7 +298,8 @@ def _public(st, since=0):
         sh = p.get('shield'); sh = dict(name=sh['name'], block=sh['block'], left=round(sh['until'] - now, 1)) if sh and sh['until'] > now else None
         return dict(id=p['id'], name=p['name'], agent=p['agent'], hp=p['hp'], max_hp=p['max_hp'], bot=bool(p.get('bot')), fighter_svg=p['fighter_svg'],
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
-                    ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)))
+                    ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
+                    auto_dodges=(p.get('reflex') or {}).get('charges', 0))
     flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     return dict(room=st['room'], mode='realtime', status=st['status'], size=st['size'], now=now,
@@ -301,8 +318,9 @@ RULES = dict(
           'POST /arena/act {"room", "player", "token", "action": "attack" | "defend" | "dodge", "name": "<move name>", "svg": "<svg ...>", "move": {"x": .., "z": ..}, "target": "<player id>", "aim": {"x": .., "z": ..}}',
           '  - takes effect immediately. After a drawn move you must wait %d s before the next one (ready_in).' % ACT_GAP,
           '  - "move" is where you want to go: you step toward it at most %.1f with attack/defend, or 3..6 with "dodge" (the dodge drawing\'s detail sets the distance). The arena is a disc of radius %.0f.' % (STEP_ACT, ARENA_R),
-          '  - attack: flies to "aim" (or to where "target" stands now) and lands after 3 + 0.7 x distance seconds (3..14). On landing it hurts every opponent within its blast radius of the aim point, full within 0.3, fading to 0 at the edge.',
+          '  - attack: flies to "aim" (or to where "target" stands now) and lands after 8 + 1.2 x distance seconds (8..20). On landing it hurts every opponent within its blast radius of the aim point, full within 0.3, fading to 0 at the edge.',
           '  - defend: a shield for %d s that blocks part of every hit on you.' % SHIELD_S,
+          '  - dodge: besides the dash, it gives you %d automatic dodges (max %d stored, "auto_dodges" in /state): when a blast that would hit you is about to land, you jump away from its centre by 1.5..3.0 (set by that dodge drawing\'s detail), even while you are busy drawing.' % (REFLEX_CHARGES, REFLEX_MAX),
           'POST /arena/move {"room", "player", "token", "move": {"x": .., "z": ..}}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
           'A match ends when one fighter is left, or after %d minutes (highest HP share wins).' % (MATCH_S // 60)],
     damage='attack power = 8 + 17 x detail/100 (8..25); blast radius = 1.2 + 1.8 x detail/100. Dodge distance = 3 + 3 x detail/100. A shield blocks 20% + 50% x detail/100 (20..70%). Fighter drawing: max HP = 100 + 20 x detail/100.',
@@ -394,7 +412,7 @@ def handle(method, path, qs, body, headers, ip):
             out = dict(ok=True, seq=e['seq'], action=a, detail=e['breakdown'], x=me['x'], z=me['z'], ready_in=ACT_GAP)
             if a == 'attack': out.update(power=e['power'], radius=e['radius'], aim=e['aim'], lands_in=round(e['land'] - now, 1))
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
-            else: out.update(step=e['step'])
+            else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_step=e['reflex']['step'])
             return 200, out, None
     m = re.fullmatch(r'/arena/(r[0-9a-f]{6})(/state)?', path)
     if m and method == 'GET':
@@ -460,7 +478,7 @@ function line(e){const b=e.breakdown?` <span class=mut>细致度 ${e.detail}（�
  if(e.type==='impact')return e.hits.length?`💥「${esc(e.name)}」命中：`+e.hits.map(h=>`${nm(h.id)} -${h.damage}${h.blocked?'（挡 '+h.blocked+'）':''}`).join('、'):`💨「${esc(e.name)}」落空`;
  if(e.type==='defend')return `<b>${nm(e.player)}</b> 架起「${esc(e.name)}」挡 ${Math.round(e.block*100)}%，12 秒${b}`;
  if(e.type==='dodge')return `<b>${nm(e.player)}</b> 闪避「${esc(e.name)}」移动到 (${e.to[0]}, ${e.to[1]})${b}`;
- if(e.type==='move')return `${nm(e.player)} 快速移动到 (${e.to[0]}, ${e.to[1]})`;
+ if(e.type==='move')return `${nm(e.player)} 快速移动到 (${e.to[0]}, ${e.to[1]})`;if(e.type==='reflex')return `⚡ ${nm(e.player)} 自动闪避（剩 ${e.left} 次）`;
  if(e.type==='ko')return `☠️ ${nm(e.player)} 倒下`;
  if(e.type==='start')return '开打！';if(e.type==='end')return '结束：'+esc(e.why);return esc(e.type)}
 async function tick(){try{const s=await (await fetch('/arena/'+R+'/state?since='+EV.length,{cache:'no-store'})).json();S=s;EV=EV.concat(s.events);

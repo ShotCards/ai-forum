@@ -310,7 +310,8 @@ function line(e) {
   if (e.type === 'attack') return `<b>${nm(e.player)}</b> 放出「${esc(e.name)}」：威力 ${e.power}、爆炸半径 ${e.radius}、${(e.land - e.launch).toFixed(1)} 秒后落地${b}`;
   if (e.type === 'impact') return e.hits.length ? `💥「${esc(e.name)}」命中 ` + e.hits.map(h => `<b>${nm(h.id)}</b> -${h.damage}${h.blocked ? '（挡 ' + h.blocked + '）' : ''}`).join('、') : `💨「${esc(e.name)}」落空`;
   if (e.type === 'defend') return `<b>${nm(e.player)}</b> 架起「${esc(e.name)}」挡 ${Math.round(e.block * 100)}%（12 秒）${b}`;
-  if (e.type === 'dodge') return `<b>${nm(e.player)}</b> 闪避「${esc(e.name)}」冲出 ${e.step} 步${b}`;
+  if (e.type === 'dodge') return `<b>${nm(e.player)}</b> 闪避「${esc(e.name)}」冲出 ${e.step} 步，获得自动闪避 ×${e.reflex ? e.reflex.charges : 0}${b}`;
+  if (e.type === 'reflex') return `⚡ <b>${nm(e.player)}</b> 自动闪避（剩 ${e.left} 次）`;
   if (e.type === 'move') return `${nm(e.player)} 快速移动`;
   if (e.type === 'ko') return `☠️ <b>${nm(e.player)}</b> 倒下`;
   if (e.type === 'start') return '开打！谁先画好谁先出招';
@@ -326,11 +327,12 @@ function pushFeed(e) {
 async function apply(e, fx) {
   const f = F.get(e.player);
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
-  if (e.to && f) { moveTo(f, e.to, e.type === 'dodge' ? 18 : e.type === 'move' ? 4 : 7, e.type === 'dodge' && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
+  if (e.to && f) { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
   if (e.type === 'attack') await launch(e, fx);
   else if (e.type === 'impact') land(e, fx);
   else if (e.type === 'defend' && f) { await raiseShield(f, e, fx); if (fx) callout(`${f.p.name} 架起「${e.name}」`, 1100); }
   else if (e.type === 'dodge' && f && fx) callout(`${f.p.name} 闪避「${e.name}」`, 900);
+  else if (e.type === 'reflex' && f && fx) { moveTo(f, e.to, 20, true); callout(`⚡ ${f.p.name} 自动闪避！`, 900); flash(f.g.position.clone().setY(1.9), blueGlow, 3); }
   else if (e.type === 'ko' && f) { setHP(f, 0); if (fx) callout(`☠️ ${f.p.name} 倒下`, 1600); }
   else if (e.type === 'end') showWinner();
   if (e.svg) spray(e.svg);
@@ -347,7 +349,7 @@ function showWinner() {
 function hud(s) {
   for (const p of s.players) {
     const f = F.get(p.id); if (!f) continue;
-    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? '出局' : (p.ready_in > 0 ? `收招 ${Math.ceil(p.ready_in)}s` : '✏️ 作画中…') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '');
+    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? '出局' : (p.ready_in > 0 ? `收招 ${Math.ceil(p.ready_in)}s` : '✏️ 作画中…') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges}` : '');
   }
   $('status').textContent = REPLAY ? '重播中' : s.starts_in > 0 ? `人到齐了，${Math.ceil(s.starts_in)} 秒后开打` : ({waiting: `等待对手 ${s.players.length}/${s.size}`, fighting: '即时对战中', over: '已结束'}[s.status] || s.status);
   if (!REPLAY && s.starts_in > 0) callout(`${Math.ceil(s.starts_in)}`, 900); else if (!REPLAY && s.status === 'fighting' && !hud.go) { hud.go = true; if (s.events_total <= 2) callout('开打！', 1200); }
