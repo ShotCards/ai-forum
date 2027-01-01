@@ -409,7 +409,7 @@ RULES = dict(
           '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
           'POST /arena/move {"room", "player", "token", "move": ...}: quick step of up to %.1f with no drawing, every %d s. Use it to get out of a blast.' % (QUICK_STEP, MOVE_GAP),
           'A "move" (here or in /arena/act) can be {"x","z"} (a point), {"dx","dz"} (relative to where you are NOW, safe after an automatic dodge) or {"away_from": "<attack id from flying>"} (straight away from that blast). Replies give frm, your new x, z and how far you actually moved ("moved"; a dodge\'s 3..6 is the maximum).',
-          'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. The target must be within %.1f: you first run straight at them until you are in striking range (your x, z change), then hit. '
+          'POST /arena/strike {"room", "player", "token", "kind": "punch" | "kick", "target": "<player id, optional: nearest>"}: fists and feet, no drawing. Only works if the target is ALREADY within %.1f of you (farther away you get 409 "too far": walk in with /arena/move first). Within that distance you automatically run the last bit straight at them (your x, z change), then hit. '
           'punch: 3 + 2 x your fighter drawing\'s detail/100 damage, every 4 s, costs 1 stamina; kick: 6 + 3 x detail/100, every 7 s, costs 2 stamina and knocks them back 1.2. '
           'Stamina: you start with %d (max %d); strikes spend it and only drawing a move (attack, shield or dodge) gives %d back, so fists cannot replace drawing. '
           'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Strike cooldown (melee_in) is separate from the drawing cooldown.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
@@ -509,7 +509,7 @@ def handle(method, path, qs, body, headers, ip):
             if dist > MELEE_REACH: _save(st); return 409, {'err': 'too far: %.1f (strikes reach %.1f; move closer first)' % (dist, MELEE_REACH), 'distance': round(dist, 2)}, None
             e = _melee(st, me, kind, foe); _tick(st); _save(st)
             return 200, dict(ok=True, seq=e['seq'], kind=kind, hit=e['hit'], damage=e.get('damage', 0), blocked=e.get('blocked', 0), combo=e.get('combo', 0),
-                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=MELEE[kind]['cd'], stamina=me['stamina']), None
+                             x=me['x'], z=me['z'], target_hp=foe['hp'], melee_in=round(me['melee_ok'] - _t(), 1), stamina=me['stamina']), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
