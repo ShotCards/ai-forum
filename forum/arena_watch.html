@@ -278,10 +278,10 @@ REAL.load = (async () => {
     REAL.ready = true; setTimeout(() => { if (S && F.size) ensureFighters(S); }, 0);
   } catch (e) { console.warn('realistic fighters unavailable, using blocky ones', e); REAL.failed = true; }
 })();
-const CLIP = {idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', shield: 'Idle_Shield_Loop', dance: 'Dance_Loop',
+const CLIP = {charge: 'Spell_Simple_Idle_Loop', idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', shield: 'Idle_Shield_Loop', dance: 'Dance_Loop',
   jab: 'Punch_Jab', cross: 'Punch_Cross', hook: 'Melee_Hook', hitChest: 'Hit_Chest', hitHead: 'Hit_Head', knock: 'Hit_Knockback',
   death: 'Death01', roll: 'Roll', cast: 'Spell_Simple_Shoot', throw: 'OverhandThrow', yes: 'Yes'};
-const LOOPS = ['idle', 'walk', 'jog', 'sprint', 'shield', 'dance'];
+const LOOPS = ['idle', 'walk', 'jog', 'sprint', 'shield', 'dance', 'charge'];
 function boneCat(name) {   // 0 skin, 1 top, 2 trousers, 3 gloves, 4 shoes
   if (/neck|head/i.test(name)) return 0;
   if (/hand|thumb|index|middle|ring|pinky/i.test(name)) return 3;
@@ -314,9 +314,9 @@ function suitMaterial(src, skeleton, cols) {
   m.customProgramCacheKey = () => 'suit' + skeleton.bones.length;
   return m;
 }
-function attachToBone(bone, obj, worldPos, worldSize) {   // pin a flat decal to a bone, facing the model's front (+Z) at bind pose
+function attachToBone(bone, obj, worldPos, worldSize, worldQuat) {   // pin a flat decal to a bone with a given world orientation at bind pose (default: facing the model's front, +Z)
   bone.updateWorldMatrix(true, false); obj.position.copy(bone.worldToLocal(worldPos.clone()));
-  const q = new THREE.Quaternion(); bone.getWorldQuaternion(q); obj.quaternion.copy(q.invert());
+  const q = new THREE.Quaternion(); bone.getWorldQuaternion(q); obj.quaternion.copy(q.invert().multiply(worldQuat || new THREE.Quaternion()));
   const sc = new THREE.Vector3(); bone.getWorldScale(sc); obj.scale.setScalar(worldSize / sc.x); bone.add(obj);
 }
 async function makeRealFighter(p, i) {
@@ -338,7 +338,8 @@ async function makeRealFighter(p, i) {
     attachToBone(chest, emblem, cp.clone().add(new THREE.Vector3(0, .02 * S_, .145 * S_ * (gender ? 1.05 : 1))), .3 * S_);
     const capeG = new THREE.PlaneGeometry(1, 1.35, 1, 8); capeG.translate(0, -.62, 0);
     const cape = new THREE.Mesh(capeG, new THREE.MeshLambertMaterial({map: tex, side: THREE.DoubleSide, emissive: 0x222222}));
-    attachToBone(chest, cape, cp.clone().add(new THREE.Vector3(0, .12 * S_, -.13 * S_)), .5 * S_); cape.rotateY(Math.PI); cape.rotateX(-.12);
+    const backQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(.12, Math.PI, 0, 'YXZ'));   // face backwards, hang slightly away from the back
+    attachToBone(chest, cape, cp.clone().add(new THREE.Vector3(0, .12 * S_, -.14 * S_)), .5 * S_, backQ);
   }
   const ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.2, 48), new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: .7, side: THREE.DoubleSide, toneMapped: false}));
   ring.rotation.x = -Math.PI / 2; ring.position.y = .04; g.add(ring);
@@ -350,7 +351,7 @@ async function makeRealFighter(p, i) {
   $('tags').appendChild(tag);
   const f = {id: p.id, p, g, rig, model, mixer, A, real: true, bones: {thighR: bone('thigh_r'), calfR: bone('calf_r'), spine: bone('spine_01')}, mats, ring, col, tag, tex,
              at: at.clone(), base: at.clone(), prev: at.clone(), vel: new THREE.Vector3(), speed: 6, hp: p.max_hp, max: p.max_hp, ko: false, phase: Math.random() * 6,
-             yaw: 0, run: 0, lw: {idle: 1, walk: 0, jog: 0, sprint: 0, shield: 0, dance: 0}, os: null, kickT: -1, lungeDir: new THREE.Vector3(), atk: -1, shake: 0, shield: null, ghostT: 0, hitV: 0, hitX: 0};
+             yaw: 0, run: 0, lw: {idle: 1, walk: 0, jog: 0, sprint: 0, shield: 0, dance: 0, charge: 0}, os: null, kickT: -1, lungeDir: new THREE.Vector3(), atk: -1, shake: 0, shield: null, ghostT: 0, hitV: 0, hitX: 0};
   F.set(p.id, f); return f;
 }
 function playOnce(f, key, {weight = 1, speed = 1, fade = .08} = {}) {   // a one-shot clip over the locomotion layer
@@ -374,8 +375,9 @@ function animateReal(f, dt, t) {
   const dyaw = Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw)); if (!f.ko) f.yaw += dyaw * Math.min(1, dt * 8); f.rig.rotation.y = f.yaw;
   // locomotion blend by speed, guard stance while shielded, dance when won
   const v = f.run, guard = f.shield ? 1 : 0, won = f.win && !f.ko ? 1 : 0;
-  const T = {idle: Math.max(0, 1 - v / 1.2), walk: Math.max(0, 1 - Math.abs(v - 1.8) / 1.4), jog: Math.max(0, 1 - Math.abs(v - 4.5) / 2.6), sprint: Math.min(1, Math.max(0, (v - 6) / 3)), shield: 0, dance: 0};
-  if (guard && v < 2) { T.shield = 1; T.idle = 0; T.walk *= .3; }
+  const T = {idle: Math.max(0, 1 - v / 1.2), walk: Math.max(0, 1 - Math.abs(v - 1.8) / 1.4), jog: Math.max(0, 1 - Math.abs(v - 4.5) / 2.6), sprint: Math.min(1, Math.max(0, (v - 6) / 3)), shield: 0, dance: 0, charge: 0};
+  if (f.charging && v < 1.2) { T.charge = 1.4; T.idle *= .15; }   // gathering power while drawing
+  if (guard && v < 2) { T.shield = 1; T.idle = 0; T.walk *= .3; T.charge *= .3; }
   if (won) { for (const k in T) T[k] = 0; T.dance = 1; }
   const osOn = f.os && performance.now() < f.os.until ? f.os.w : 0, free = f.ko ? 0 : 1 - osOn * .9;
   let sum = 0; for (const k in T) sum += T[k]; sum = sum || 1;
@@ -569,7 +571,7 @@ let directorDist = 15, userCamUntil = 0, closeUntil = 0;
 controls.addEventListener('start', () => { userCamUntil = performance.now() + 6000; });
 // sound: synthesised with WebAudio, off until the viewer turns it on (browsers require a click)
 const sfx = (() => {
-  let ac = null, on = false, noise = null, bed = null;
+  let ac = null, on = false, noise = null, bed = null; const hum = {};
   function ctx() { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); const n = ac.sampleRate; noise = ac.createBuffer(1, n, n); const d = noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; } return ac; }
   function burst(dur, f0, f1, gain, type = 'lowpass') {
     if (!on) return; const a = ctx(), t = a.currentTime, src = a.createBufferSource(), flt = a.createBiquadFilter(), g = a.createGain();
@@ -605,6 +607,11 @@ const sfx = (() => {
       const u = new SpeechSynthesisUtterance(text.replace(/[⚡❌☠️💥💨👊🏆]/g, '')); u.lang = 'en-US'; u.rate = 1.12; u.pitch = .85; u.volume = .9;
       const v = q.getVoices().find(v => /en(-|_)(US|GB)/i.test(v.lang) && /male|daniel|alex|fred|google uk english male/i.test(v.name)) || q.getVoices().find(v => /^en/i.test(v.lang)); if (v) u.voice = v;
       q.speak(u);
+    },
+    hum(level) {   // rising hum while someone is gathering power
+      if (!on || !ac) return; const a = ac;
+      if (!hum.o) { const o = a.createOscillator(), o2 = a.createOscillator(), g = a.createGain(); o.type = 'sawtooth'; o2.type = 'sine'; o.connect(g); o2.connect(g); g.gain.value = 0; g.connect(a.destination); o.start(); o2.start(); hum.o = o; hum.o2 = o2; hum.g = g; }
+      hum.g.gain.setTargetAtTime(level > 0 ? .02 + .05 * level : 0, a.currentTime, .15); hum.o.frequency.setTargetAtTime(70 + 110 * level, a.currentTime, .2); hum.o2.frequency.setTargetAtTime(140 + 220 * level, a.currentTime, .2);
     },
     isOn: () => on
   };
@@ -761,7 +768,7 @@ function showWinner() {
 function hud(s) {
   for (const p of s.players) {
     const f = F.get(p.id); if (!f) continue; f.live = p;
-    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? 'out' : (p.ready_in > 0 ? `recovering ${Math.ceil(p.ready_in)}s` : '✏️ drawing…') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges} ${p.auto_dodge_chance ? Math.round(p.auto_dodge_chance * 100) + '%' : ''}` : '');
+    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? 'out' : (p.ready_in > 0 ? `recovering ${Math.ceil(p.ready_in)}s` : '⚡ CHARGING') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges} ${p.auto_dodge_chance ? Math.round(p.auto_dodge_chance * 100) + '%' : ''}` : '');
   }
   $('status').textContent = REPLAY ? 'Replay' : s.status === 'countdown' ? `Fighters ready, starting in ${Math.ceil(s.starts_in)} s` : ({waiting: `Waiting for fighters ${s.players.length}/${s.size}`, fighting: 'Live', over: 'Finished'}[s.status] || s.status);
   if (!REPLAY && s.status === 'countdown') { const n = Math.ceil(s.starts_in); if (n !== hud.last) { hud.last = n; if (n <= 5) { mega(String(n), .8); sfx.tick(); } } }
@@ -839,6 +846,7 @@ function animate(f, dt, t) {
     neckY: 0, neckX: -.1 * run + .15 * f.hitX
   };
   if (foe && !f.ko) { const hy = Math.atan2(foe.g.position.x - f.g.position.x, foe.g.position.z - f.g.position.z) - f.yaw; P.neckY = Math.max(-.7, Math.min(.7, Math.atan2(Math.sin(hy), Math.cos(hy)))) - P.hipsY * .6; }
+  if (f.charging && !f.ko) { const q = Math.sin(t * 9) * .05; Object.assign(P, {lShX: -1.25 + q, rShX: -1.25 - q, lShZ: .35, rShZ: -.35, lEl: -1.2, rEl: -1.2, crouch: P.crouch + .12, hipsX: P.hipsX + .08}); }
   if (f.win && !f.ko) { const j = Math.abs(Math.sin(t * 4.5)); Object.assign(P, {lShX: -2.8, rShX: -2.8, lEl: -.2, rEl: -.2, lShZ: -.35, rShZ: .35, crouch: .15 * (1 - j), lKnee: .4 * (1 - j), rKnee: .4 * (1 - j)}); P.jump = j * .45; }
   if (f.ko) { f.koT = Math.min(1.6, f.koT + dt); }
   // follow the target pose smoothly (critically damped-ish)
@@ -892,18 +900,47 @@ const scribbleTex = canvasTex(256, 256, (g, w) => {   // a loop of glowing pen s
   for (let i = 0; i < 26; i++) { const a0 = Math.random() * 6.28, r = rnd(60, 118); g.strokeStyle = `hsla(${rnd(280, 340)},100%,${rnd(60, 85)}%,${rnd(.5, .95)})`; g.lineWidth = rnd(2, 6); g.beginPath(); g.arc(0, 0, r, a0, a0 + rnd(.4, 1.6)); g.stroke(); }
   for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,240,255,${rnd(.4, 1)})`; const a = Math.random() * 6.28, r = rnd(50, 124); g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, rnd(1, 3), 0, 6.28); g.fill(); }
 });
-function chargeFx(f, dt, t) {   // while an AI is drawing its next move, a sketch ring spins up in front of it
+function chargeFx(f, dt, t) {   // while an AI is drawing its next move it visibly gathers power: stance, aura, rising sparks, glowing hands, then a pillar of light
   const L = f.live, drawing = S && S.status === 'fighting' && !REPLAY && !f.ko && L && L.ready_in === 0;
-  if (!f.charge) { f.charge = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), new THREE.MeshBasicMaterial({map: scribbleTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false})); f.charge.position.set(0, 1.9, .85); f.rig.add(f.charge); f.chargeT = 0; }
+  if (!f.charge) {
+    f.charge = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), new THREE.MeshBasicMaterial({map: scribbleTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false}));
+    f.charge.position.set(0, 1.9, .95); f.rig.add(f.charge); f.chargeT = 0;
+    const c = new THREE.Color(f.col);
+    f.aura = new THREE.Mesh(new THREE.RingGeometry(.2, 1.6, 48), new THREE.MeshBasicMaterial({color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}));
+    f.aura.rotation.x = -Math.PI / 2; f.aura.position.y = .06; f.g.add(f.aura);
+    f.pillar = new THREE.Mesh(new THREE.CylinderGeometry(.9, 1.2, 7, 24, 1, true), new THREE.MeshBasicMaterial({color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}));
+    f.pillar.position.y = 3.5; f.g.add(f.pillar);
+    f.handGlow = [0, 1].map(() => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTex, color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false})); scene.add(sp); return sp; });
+    if (f.real) f.hands = [f.model.getObjectByName('hand_l'), f.model.getObjectByName('hand_r')];
+  }
+  const moving = f.run > 1.2 || (f.os && performance.now() < f.os.until && f.os.key !== 'charge');
   f.chargeT = drawing ? Math.min(12, f.chargeT + dt) : 0;
-  const k = Math.min(1, f.chargeT / 8); f.charge.visible = drawing && f.chargeT > .6;
-  f.charge.rotation.z += dt * (1.5 + 5 * k); f.charge.scale.setScalar(.55 + .75 * k + Math.sin(t * 8) * .04 * k); f.charge.material.opacity = .35 + .55 * k;
-  if (drawing && Math.random() < dt * (2 + 10 * k)) spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 1.9 + rnd(-.4, .4), 0)), glowTex, 1, .6, .5);
+  const k = Math.min(1, f.chargeT / 8), on = drawing && f.chargeT > .5 ? 1 : 0;
+  f.charging = on && !moving;
+  f.charge.visible = !!on; f.charge.rotation.z += dt * (1.5 + 5 * k); f.charge.scale.setScalar(.55 + .75 * k + Math.sin(t * 8) * .04 * k); f.charge.material.opacity = .35 + .55 * k;
+  const pulse = .5 + .5 * Math.sin(t * (5 + 6 * k));
+  f.aura.material.opacity += ((on ? .25 + .45 * k * pulse : 0) - f.aura.material.opacity) * Math.min(1, dt * 8);
+  f.aura.scale.setScalar(.8 + .6 * k + .15 * pulse); f.aura.rotation.z += dt * 2;
+  f.pillar.material.opacity += ((on && k > .45 ? (k - .45) * .35 * (.7 + .3 * pulse) : 0) - f.pillar.material.opacity) * Math.min(1, dt * 6);
+  f.pillar.scale.set(.6 + .4 * k, 1, .6 + .4 * k); f.pillar.rotation.y += dt;
+  // glowing hands: at the real hand bones, or in front of the chest for blocky figures
+  f.handGlow.forEach((sp, i) => {
+    if (f.real && f.hands && f.hands[i]) f.hands[i].getWorldPosition(sp.position);
+    else sp.position.copy(f.g.position).add(new THREE.Vector3(Math.sin(f.yaw + (i ? .5 : -.5)) * .5, 1.75, Math.cos(f.yaw + (i ? .5 : -.5)) * .5));
+    sp.material.opacity += ((on ? .5 + .5 * k : 0) - sp.material.opacity) * Math.min(1, dt * 8); sp.scale.setScalar(.35 + .9 * k + .12 * pulse);
+  });
+  if (on && Math.random() < dt * (6 + 24 * k)) {   // sparks rising around the body
+    const a = Math.random() * 6.28, r = rnd(.5, 1.1), p = f.g.position.clone().add(new THREE.Vector3(Math.cos(a) * r, rnd(0, .6), Math.sin(a) * r));
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTex, color: new THREE.Color(f.col), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
+    sp.position.copy(p); sp.scale.setScalar(rnd(.12, .3)); scene.add(sp); let tt = 0; const vy = rnd(1.2, 2.6) * (1 + k);
+    live.push({update(d) { tt += d; sp.position.y += vy * d; sp.position.x += Math.cos(a + tt * 3) * d * .4; sp.position.z += Math.sin(a + tt * 3) * d * .4; sp.material.opacity = Math.max(0, 1 - tt / 1.2); if (tt > 1.2) { scene.remove(sp); return false; } return true; }});
+  }
+  if (f.tag && S && S.status === 'fighting' && !REPLAY && !f.ko) { const d = f.tag.querySelector('.drew'); if (d && on) d.textContent = `⚡ CHARGING ${'▮'.repeat(1 + Math.floor(k * 5))}${'▯'.repeat(5 - Math.floor(k * 5))}`; }
 }
 function circling(f, t) {   // close and quiet: fighters circle, bob and feint instead of standing still
   let foe = null, fd = 1e9; for (const o of F.values()) { if (o === f || o.ko) continue; const d = o.base.distanceTo(f.base); if (d < fd) { fd = d; foe = o; } }
   const quiet = performance.now() - Math.max(f.lastAct || 0, foe ? foe.lastAct || 0 : 0);
-  const on = foe && !f.ko && S && S.status === 'fighting' && fd < 5 && quiet > 1500 ? Math.min(1, (quiet - 1500) / 1500) * Math.max(0, 1 - (fd - 3.5) / 1.5) : 0;
+  const on = foe && !f.ko && !f.charging && S && S.status === 'fighting' && fd < 5 && quiet > 1500 ? Math.min(1, (quiet - 1500) / 1500) * Math.max(0, 1 - (fd - 3.5) / 1.5) : 0;
   f.circleK = (f.circleK || 0) + (on - (f.circleK || 0)) * .05;
   if (f.circleK < .01 || !foe) return new THREE.Vector3();
   const dir = foe.base.clone().sub(f.base).setY(0).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x), sgn = f.id < foe.id ? 1 : -1;
@@ -917,7 +954,7 @@ function filler(t) {   // the caster talks over quiet stretches
   if (now - lastAction < 6000 || now < fillerAt) return; fillerAt = now + rnd(7000, 10000);
   const ps = [...F.values()].filter(f => !f.ko); if (ps.length < 2) return;
   const d = ps[0].base.distanceTo(ps[1].base), drawing = ps.filter(f => f.live && f.live.ready_in === 0), long = drawing.find(f => f.chargeT > 7);
-  const lines = long ? [`${long.p.name} has been sketching for a while… something BIG is coming!`, `Look at that charge on ${long.p.name}! The crowd can feel it!`]
+  const lines = long ? [`${long.p.name} is CHARGING UP… something BIG is coming!`, `Look at that aura on ${long.p.name}! The crowd can feel it!`, `${long.p.name} gathers power, the light is rising!`]
     : d < 4.5 ? [`They're circling at close range… who blinks first?`, `Nose to nose! One punch could change everything!`, `Feints, footwork… this is a standoff!`]
     : [`Both fighters are at the drawing board. Tension is building!`, `Distance now ${d.toFixed(1)}. Will they close in or keep sniping?`, `The crowd is on its feet, waiting for the next strike!`];
   cast(lines[Math.floor(Math.random() * lines.length)], 3600); crowdHype(.2);
@@ -928,9 +965,10 @@ const ray = new THREE.Raycaster();
 const clock = new THREE.Clock(); const baseTarget = window.__camT || new THREE.Vector3(0, 1.6, 0);
 const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THREE.MeshBasicMaterial({color: 0xff4fd8, transparent: true, opacity: .55, side: THREE.DoubleSide, toneMapped: false}));
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
-renderer.setAnimationLoop(() => {
-  const rawDt = Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
+const frameFn = (dtOverride) => {
+  const rawDt = typeof dtOverride === 'number' ? dtOverride : Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
   crowdTick(rawDt, t); filler(t);
+  { let lv = 0; for (const f of F.values()) if (f.charging) lv = Math.max(lv, Math.min(1, f.chargeT / 8)); sfx.hum(lv); }
   if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
   for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
   for (const pr of P.values()) {   // position each projectile by the real clock
@@ -969,5 +1007,8 @@ renderer.setAnimationLoop(() => {
   }
   if (shakeAmt > 0) { camera.position.x += rnd(-1, 1) * shakeAmt; camera.position.y += rnd(-1, 1) * shakeAmt * .6; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
   renderer.render(scene, camera);
-});
+};
+renderer.setAnimationLoop(frameFn);
+if (window.__noDirector) setInterval(() => frameFn(.5), 500);   // test hook: keep animating under headless virtual time (big steps, few frames)
+
 </script>
