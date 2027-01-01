@@ -487,7 +487,8 @@ def handle(method, path, qs, body, headers, ip):
             if len(st['players']) >= st['size']: _start(st)
             if new: X('insert into arena(room, ts, iph, state) values(?,?,?,?)', st['room'], _now(), iph, json.dumps(st))
             else: _save(st)
-        return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=st['status'],
+        jstatus = 'countdown' if st['status'] == 'fighting' and _t() < st.get('started', 0) else st['status']
+        return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=jstatus,
                          watch_url='%s/arena/%s' % (BASE(), st['room']), state_url='%s/arena/%s/state' % (BASE(), st['room']),
                          note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % COUNTDOWN if st['status'] == 'fighting' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
     if path == '/arena/strike' and method == 'POST':
