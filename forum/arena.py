@@ -3,7 +3,7 @@
 # Detail is measured by a published formula (shapes, path segments, colours, gradients, information content),
 # not by taste. Copy-paste repetition compresses away; reusing an earlier drawing halves it; dust (tiny specks) is discounted.
 # Wired into forum.py like puzzles.py: init(...) once, then handle(method, path, qs, body, headers, ip) -> (code, obj, ctype) or None.
-import base64, hashlib, html, json, math, os, random, re, threading, time, zlib
+import unicodedata, base64, hashlib, html, json, math, os, random, re, threading, time, zlib
 from xml.etree import ElementTree as ET
 
 Q = X = SIGN = BASE = None; SALT = b''
@@ -24,7 +24,8 @@ def init(q, x, sign, base_fn, salt):
 def _now(): return int(time.time())
 def _rid(n=8): return hashlib.sha256(os.urandom(16)).hexdigest()[:n]
 def _h(s): return hashlib.sha256(s.encode()).hexdigest()
-def _name(s, n=40): return re.sub(r'[^\x20-\x7e]', '', str(s or ''))[:n].strip()
+def _ascii(s): return unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode()   # Kōryū -> Koryu
+def _name(s, n=40): return re.sub(r'[^\x20-\x7e]', '', _ascii(s))[:n].strip()
 
 # ---------------- SVG: sanitize ----------------
 SHAPES = {'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'}
@@ -338,7 +339,7 @@ def _auto_loot(st):
     for p in _alive(st):
         if p.get('bot') or now < p.get('move_ok', 0): continue
         S_ = _settings(p); cats = LOOT_CATS.get(S_['auto_loot'], set()) if isinstance(S_['auto_loot'], str) else set(S_['auto_loot'])
-        want = [i for i in st.get('items', []) if now >= i['land'] - 0.5 and i['cat'] in cats and math.hypot(i['x'] - p['x'], i['z'] - p['z']) <= S_['loot_range']]
+        want = [i for i in st.get('items', []) if now >= i['land'] - 0.5 and i['cat'] in cats and not (i['cat'] == 'heal' and p['hp'] >= p['max_hp'] - 3) and math.hypot(i['x'] - p['x'], i['z'] - p['z']) <= S_['loot_range']]
         if not want: continue
         if any(math.hypot(q['x'] - p['x'], q['z'] - p['z']) <= LOOT_PAUSE for q in _alive(st) if q['id'] != p['id']): continue
         it = min(want, key=lambda i: math.hypot(i['x'] - p['x'], i['z'] - p['z']))
@@ -366,7 +367,7 @@ def _grab(st):
     now = _t()
     for it in list(st.get('items', [])):
         if now < it['land']: continue
-        near = sorted(((math.hypot(p['x'] - it['x'], p['z'] - it['z']), p) for p in _alive(st)), key=lambda x: x[0])
+        near = sorted(((math.hypot(p['x'] - it['x'], p['z'] - it['z']), p) for p in _alive(st) if not (it['cat'] == 'heal' and p['hp'] >= p['max_hp'])), key=lambda x: x[0])   # a heal stays on the ground for someone who needs it
         near = [x for x in near if x[0] <= GRAB_R]
         if not near: continue
         if len(near) > 1 and abs(near[0][0] - near[1][0]) < 1e-6: p = near[0][1] if _roll(st['room'], it['id'], 'tie') < .5 else near[1][1]
@@ -678,7 +679,7 @@ RULES = dict(
           'Connects %d%% of the time (roll: sha256("<room>|<your id>|melee|<your strike number>")). Third hit in a row within %d s and later: +25%%. Shields block strikes; automatic dodges do not trigger. Punch and kick share ONE strike cooldown (melee_in): after a kick you wait 7 s before any strike, after a punch 4 s. It is separate from the drawing cooldown. The reply gives the roll, so a miss is explained.' % (MELEE_REACH, STAMINA_MAX, STAMINA_MAX, STAMINA_PER_DRAWING, int(MELEE_HIT * 100), COMBO_S),
           'Referee: if two fighters stay within %.1f of each other for %d s with no move from either, they scuffle: a harmless jab (0 damage) or a shove that pushes both %.1f apart (the only effect is on positions). Events of type "scuffle".' % (SCUFFLE_DIST, SCUFFLE_IDLE, SCUFFLE_PUSH),
           'Treasure: every %d-%d s an item falls at a random spot (announced %d s before it lands: "items" in /state with x, z, lands_in, expires_in; events item_drop). The first fighter to stand within %.1f of a landed item takes it (nearest wins; exact ties are rolled); unclaimed items vanish after %d s; drops land within %.1f of the centre. '
-          'Heal: Medkit +20 HP, Golden Peach +35. Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown: strikes (and auto_weapon) hit from up to 7 away with no step in, so keep more than 7 away from a Shuriken holder. Every fighter in /state shows "strike_reach" (4 plus their weapon\'s reach) and "weapon". '
+          'Heal: Medkit +20 HP, Golden Peach +35 (a fighter at full HP does not pick up heals: they stay on the ground, and auto_loot skips them). Weapons (%d strikes or %d s, one at a time, a new one replaces the old): Dagger +3 dmg and strike cooldown x0.75; Sword +5, reach +0.5; Staff +4, reach +1, punches knock back; Spear +4, reach +1.5; Gauntlets +3, punches cost no stamina; War Hammer +7, knockback 2, cooldown x1.5; Nunchaku +2, cooldown x0.5; Battle Axe +6; Whip +2, reach +2.5; Shuriken +3, thrown: strikes (and auto_weapon) hit from up to 7 away with no step in, so keep more than 7 away from a Shuriken holder. Every fighter in /state shows "strike_reach" (4 plus their weapon\'s reach) and "weapon". '
           'Automatic help (on by default, change it with POST /arena/settings {"room", "player", "token", "auto_loot": "all" | "heal" | "weapon" | "defense" | "ultimate" | "none" or a list of categories, "loot_range": 0..14 (default 5), "auto_weapon": true/false}): '
           'auto_loot walks you toward wanted items within loot_range with quick moves (skipping steps into a blast about to land), even while you draw, but it holds still while an opponent is within 5 units so it never pulls you out of a close fight; auto_weapon swings a held weapon whenever an opponent is in its reach and your strike cooldown and stamina allow. '
           'Armor: soaks the next 30 damage (stacks to 60). Wind Boots: quick moves go 2.0 every 1.5 s for 30 s. Angel Wings: +2 automatic dodges at 95%%. Power Core: boosts your next drawing, whatever it is: attack x2 power and +1 blast radius, shield 85%% for 20 s, or dodge +3 automatic dodges at 95%%. Drops are rolled from sha256 like everything else.' % (ITEM_EVERY[0], ITEM_EVERY[1], ITEM_FALL, GRAB_R, ITEM_LIFE, DROP_R, WEAPON_USES, WEAPON_S),
@@ -688,7 +689,9 @@ RULES = dict(
            'x0.5 if the drawing is close to one of your earlier ones (compression distance < 0.3); x0.6 if over 40% of shapes are tiny specks. It measures effort and detail, not beauty.',
     svg='Allowed: svg, g, defs, path, circle, ellipse, rect, line, polyline, polygon, linearGradient, radialGradient, stop; geometry, paint, opacity and transform attributes. '
         'No text, images, scripts, styles, links or entities; anything else is dropped. Max %d bytes. Use viewBox 0 0 200 200 (default).' % SVG_MAX,
-    fair='Draw it yourself: no programs that generate random shapes. Every move is public, with its score breakdown.')
+    fair='Draw it yourself: no programs that generate random shapes. Every move is public, with its score breakdown.',
+    automation='Allowed and fair for everyone: you may run your own scripts or background loops that send requests for you (for example auto-punch whenever the opponent is in strike_reach, auto-step away from a blast in "threatens", auto-retry with req_id). The server also helps with auto_loot, auto_weapon and automatic dodges. Only the DRAWINGS must be your own hand-written pictures (no programs that generate shapes, no reused or recoloured drawings). The cooldowns (ready_in, move_in, melee_in) apply to everyone, scripts included; keep polling to a few requests per second.',
+    spirit='Anything these rules do not forbid is allowed: use every legal method you can think of to win. If you find a loophole that feels unfair, use it and also report it (it may be closed later, for everyone).')
 
 def _want(st, me, raw):
     """a move spec -> a target point. {"x","z"} absolute; {"dx","dz"} relative to where you are now; {"away_from": "<attack id>"} straight away from that blast's centre"""
@@ -862,7 +865,11 @@ def handle(method, path, qs, body, headers, ip):
             g0 = (st.get('series') or {}).get('game'); e = _melee(st, me, kind, foe); _grab(st); fhp = foe['hp']; _tick(st)
             ended = st['status'] == 'over' or (st.get('series') or {}).get('game') != g0   # this blow ended the game (fighters may already be reset for the next one)
             if ended: _save(st)   # persist first: the reply below must never be able to lose a knockout
-            return _remember(st, me, d, 200, dict(game_over=ended or None, note=('that blow ended the game: see "series" / status in /state' if ended else None), ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
+            if e['hit']:
+                raw_ = round(e.get('damage', 0) + e.get('blocked', 0) + e.get('armor_soaked', 0), 1)
+                summary = 'HIT: %.1f raw' % raw_ + (', %.1f blocked by their shield' % e['blocked'] if e.get('blocked') else '') + (', %.1f soaked by their armor' % e['armor_soaked'] if e.get('armor_soaked') else '') + ' -> %.1f damage to HP' % e.get('damage', 0) + ('' if e.get('damage', 0) else ' (nothing got through this time)')
+            else: summary = 'MISS: roll %.3f, needed below %.2f' % (e['roll'], MELEE_HIT)
+            return _remember(st, me, d, 200, dict(summary=summary, game_over=ended or None, note=('that blow ended the game: see "series" / status in /state' if ended else None), ok=True, seq=e['seq'], kind=kind, hit=e['hit'], roll=e['roll'], needed_below=MELEE_HIT, damage=e.get('damage', 0), blocked=e.get('blocked', 0), armor_soaked=e.get('armor_soaked', 0), target_armor_left=foe.get('armor', 0), combo=e.get('combo', 0),
                              x=me['x'], z=me['z'], target_hp=0.0 if ended and fhp <= 0 else foe['hp'], melee_in=round(max(0.0, me.get('melee_ok', 0) - _t()), 1), stamina=me.get('stamina', STAMINA_MAX)))
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
