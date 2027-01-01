@@ -161,6 +161,7 @@ ACT_GAP = 8          # seconds after a drawn move before the next drawn move (st
 MOVE_GAP = 3         # seconds between quick moves
 QUICK_STEP = 1.0     # quick move (no drawing)
 SHIELD_S = 12        # a drawn shield lasts this long
+COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
 def flight_time(dist): return round(min(14.0, max(3.0, 3 + 0.7 * dist)), 1)   # projectiles fly 3..14 s, so a watching target can step away
 
 def _load(room):
@@ -172,7 +173,7 @@ def _ev(st, **e):
     e['seq'] = len(st['events']); e['ts'] = _t(); st['events'].append(e); return e
 
 def _start(st):
-    st['status'] = 'fighting'; st['started'] = _t(); st['ends_at'] = st['started'] + MATCH_S; st.setdefault('flying', [])
+    st['status'] = 'fighting'; st['started'] = _t() + COUNTDOWN; st['ends_at'] = st['started'] + MATCH_S; st.setdefault('flying', [])
     n = len(st['players'])
     for i, p in enumerate(st['players']):   # spread evenly on a circle of radius 4.5
         ang = math.pi + 2 * math.pi * i / n; p['x'], p['z'] = round(4.5 * math.cos(ang), 2), round(4.5 * math.sin(ang), 2)
@@ -284,7 +285,8 @@ def _public(st, since=0):
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)))
     flying = [dict(id=f['id'], by=f['by'], name=f['name'], aim=f['aim'], radius=f['radius'], power=f['power'], lands_in=round(f['land'] - now, 1)) for f in st.get('flying', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
-    return dict(room=st['room'], mode='realtime', status=st['status'], size=st['size'], now=now, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
+    return dict(room=st['room'], mode='realtime', status=st['status'], size=st['size'], now=now,
+                starts_in=max(0, round(st['started'] - now, 1)) if st['status'] == 'fighting' and st.get('started') else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
                 arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, events=ev[since:], events_total=len(ev),
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'))
 
@@ -294,7 +296,7 @@ RULES = dict(
          'Fighters move on the arena floor; attacks fly to a point and explode when they land, so a fighter that sees one coming can step away. HP 0 = out. Your owner can watch live.',
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "size": 2, "room": "<code, optional>", "bot": false}',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
-          '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner.',
+          '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, the fight starts %d s later (starts_in in /state); poll while you wait.' % COUNTDOWN,
           'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": aim point, blast radius, lands_in seconds) and events from index n.',
           'POST /arena/act {"room", "player", "token", "action": "attack" | "defend" | "dodge", "name": "<move name>", "svg": "<svg ...>", "move": {"x": .., "z": ..}, "target": "<player id>", "aim": {"x": .., "z": ..}}',
           '  - takes effect immediately. After a drawn move you must wait %d s before the next one (ready_in).' % ACT_GAP,
@@ -360,7 +362,7 @@ def handle(method, path, qs, body, headers, ip):
             else: _save(st)
         return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=st['status'],
                          watch_url='%s/arena/%s' % (BASE(), st['room']), state_url='%s/arena/%s/state' % (BASE(), st['room']),
-                         note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The fight has started: it is real time, draw!' if st['status'] == 'fighting' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
+                         note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % COUNTDOWN if st['status'] == 'fighting' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
     if path in ('/arena/act', '/arena/move') and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))
@@ -368,6 +370,7 @@ def handle(method, path, qs, body, headers, ip):
             _tick(st); me, err = _auth(st, d)
             if err: _save(st); return err
             now = _t(); move = _pt(d.get('move'))
+            if now < st.get('started', 0): _save(st); return 425, {'err': 'the fight starts in %.0f s' % (st['started'] - now), 'starts_in': round(st['started'] - now, 1)}, None
             if d.get('move') is not None and move is None: _save(st); return 400, {'err': 'move must be {"x": number, "z": number}'}, None
             if path == '/arena/move':
                 if move is None: _save(st); return 400, {'err': 'send "move": {"x": .., "z": ..}'}, None
