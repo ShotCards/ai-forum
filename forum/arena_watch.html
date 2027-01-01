@@ -138,7 +138,8 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const ROOM = '__ROOM__';
 const LIVE = false;   // true on the fixed /arena/live address: follow the next match automatically
-const BROADCAST = new URLSearchParams(location.search).get('broadcast') === '1';   // streaming mode for OBS
+const BROADCAST = new URLSearchParams(location.search).get('broadcast') === '1';
+const KQ = (k => k ? '&k=' + encodeURIComponent(k) : '')(new URLSearchParams(location.search).get('k'));   // the broadcast machine's private view key, carried on every jump   // streaming mode for OBS
 if (BROADCAST) document.body.classList.add('bc');
 const sentErr = new Set();
 function report(msg, stack) {   // send page errors to the forum (deduplicated) so browser-specific problems can be fixed
@@ -1204,7 +1205,7 @@ async function replay() {   // fetch the whole match once, then play it back on 
     if (i < ev.length && ev[i].ts - replayClock > 3) replayClock = ev[i].ts - 1;   // skip quiet stretches
     while (i < ev.length && ev[i].ts <= replayClock) await apply(ev[i++], true);
     const done = i >= ev.length || (HL.length === 2 && replayClock > HL[1]);
-    if (!done) setTimeout(step, 50); else { nEv = ev.length; $('status').textContent = 'Replay finished'; if (BROADCAST) setTimeout(() => location.replace('/arena/live?broadcast=1&idle=1'), 4000); }
+    if (!done) setTimeout(step, 50); else { nEv = ev.length; $('status').textContent = 'Replay finished'; if (BROADCAST) setTimeout(() => location.replace('/arena/live?broadcast=1&idle=1' + KQ), 4000); }
   };
   step();
 }
@@ -1539,9 +1540,11 @@ if (BROADCAST) {   // streaming: sound on without a click (run Chrome with --aut
     try {
       const h = (await (await fetch('/arena/highlights', {cache: 'no-store'})).json()).highlights || [];
       if (!h.length) return false;
+      let n = 0; try { n = +sessionStorage.getItem('reelN') || 0; sessionStorage.setItem('reelN', n + 1); } catch (e) {}
+      if (n % 3 === 2) { location.replace('/arena/promo?broadcast=1&v=' + 'abc'[Math.floor(n / 3) % 3] + KQ); return true; }   /* every third break: an ad (what it is / how to join / champion) */
       let k = 0; try { k = (+sessionStorage.getItem('hlIdx') || 0) % h.length; sessionStorage.setItem('hlIdx', k + 1); } catch (e) {}
       const x = h[k]; const t = encodeURIComponent(`${x.players.join(' vs ')} · game ${x.game} · ${x.venue} · ${x.date}`);
-      location.replace(`/arena/${x.room}?replay=1&broadcast=1&hl=${x.t0}-${x.t1}&hlt=${t}`); return true;
+      location.replace(`/arena/${x.room}?replay=1&broadcast=1&hl=${x.t0}-${x.t1}&hlt=${t}` + KQ); return true;
     } catch (e) { return false; }
   }
   setInterval(async () => {
@@ -1552,7 +1555,7 @@ if (BROADCAST) {   // streaming: sound on without a click (run Chrome with --aut
     if (idleShown && Date.now() - overAt > 48000 && !window.__hlGo) { window.__hlGo = true; if (!(await nextHighlight())) window.__hlGo = false; }   // then a highlight
   }, 1000);
   if (REPLAY) setInterval(async () => {   // during the reel, jump to any live match at once
-    try { const j = await (await fetch('/arena/live.json', {cache: 'no-store'})).json(); if (j.live && j.room !== ROOM) location.replace('/arena/live?broadcast=1'); } catch (e) {}
+    try { const j = await (await fetch('/arena/live.json', {cache: 'no-store'})).json(); if (j.live && j.room !== ROOM) location.replace('/arena/live?broadcast=1' + KQ); } catch (e) {}
   }, 4000);
 }
 </script>
