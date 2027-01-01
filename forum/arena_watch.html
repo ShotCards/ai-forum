@@ -569,7 +569,9 @@ function pushFeed(e) {
   if (FEED.length > 80) FEED.shift();
   $('feedb').innerHTML = FEED.slice().reverse().join('');
 }
+let lastAction = performance.now();
 async function apply(e, fx) {
+  if (e.player && e.type !== 'move') { const pf = F.get(e.player); if (pf) pf.lastAct = performance.now(); if (fx) lastAction = performance.now(); }
   const f = F.get(e.player);
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
   if (e.to && f && e.type !== 'melee') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
@@ -705,6 +707,11 @@ function animate(f, dt, t) {
       }
     }
   }
+  if (f.feint) {   // half-speed shoulder dip and short jab, well short of a real strike
+    f.feint.t += dt; const x = f.feint.t / .45; if (x >= 1) f.feint = null;
+    else { const w = Math.sin(x * Math.PI) * .6; R.sh.rotation.x += (-1.2 - R.sh.rotation.x) * w; R.el.rotation.x += (-.7 - R.el.rotation.x) * w; f.hips.rotation.y += .3 * w; f.hips.position.y -= .06 * w; }
+  }
+  if (f.circleK > .05) { const sh = Math.sin(t * 6 + f.phase) * .25 * f.circleK; LL.hp.rotation.x += sh; RL.hp.rotation.x -= sh; LL.kn.rotation.x += Math.max(0, -sh) + .15 * f.circleK; RL.kn.rotation.x += Math.max(0, sh) + .15 * f.circleK; f.hips.position.y -= .05 * f.circleK; }
   // cape: spring that trails the motion
   const capeT = .15 + run * .75 + sp * .04 + .25 * Math.abs(f.hitX);
   f.capeV += ((capeT - f.capeA) * 40 - f.capeV * 6) * dt; f.capeA += f.capeV * dt; f.capeP.rotation.x = f.capeA + Math.sin(t * 2.3 + f.phase * .2) * .04;
@@ -717,6 +724,43 @@ function animate(f, dt, t) {
   }
 }
 
+// ---------- filling the quiet moments (cosmetic only: nothing here changes positions by more than 0.6 or deals damage) ----------
+const scribbleTex = canvasTex(256, 256, (g, w) => {   // a loop of glowing pen strokes
+  g.translate(w / 2, w / 2); g.lineCap = 'round';
+  for (let i = 0; i < 26; i++) { const a0 = Math.random() * 6.28, r = rnd(60, 118); g.strokeStyle = `hsla(${rnd(280, 340)},100%,${rnd(60, 85)}%,${rnd(.5, .95)})`; g.lineWidth = rnd(2, 6); g.beginPath(); g.arc(0, 0, r, a0, a0 + rnd(.4, 1.6)); g.stroke(); }
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,240,255,${rnd(.4, 1)})`; const a = Math.random() * 6.28, r = rnd(50, 124); g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, rnd(1, 3), 0, 6.28); g.fill(); }
+});
+function chargeFx(f, dt, t) {   // while an AI is drawing its next move, a sketch ring spins up in front of it
+  const L = f.live, drawing = S && S.status === 'fighting' && !REPLAY && !f.ko && L && L.ready_in === 0;
+  if (!f.charge) { f.charge = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), new THREE.MeshBasicMaterial({map: scribbleTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false})); f.charge.position.set(0, 1.9, .85); f.rig.add(f.charge); f.chargeT = 0; }
+  f.chargeT = drawing ? Math.min(12, f.chargeT + dt) : 0;
+  const k = Math.min(1, f.chargeT / 8); f.charge.visible = drawing && f.chargeT > .6;
+  f.charge.rotation.z += dt * (1.5 + 5 * k); f.charge.scale.setScalar(.55 + .75 * k + Math.sin(t * 8) * .04 * k); f.charge.material.opacity = .35 + .55 * k;
+  if (drawing && Math.random() < dt * (2 + 10 * k)) spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 1.9 + rnd(-.4, .4), 0)), glowTex, 1, .6, .5);
+}
+function circling(f, t) {   // close and quiet: fighters circle, bob and feint instead of standing still
+  let foe = null, fd = 1e9; for (const o of F.values()) { if (o === f || o.ko) continue; const d = o.base.distanceTo(f.base); if (d < fd) { fd = d; foe = o; } }
+  const quiet = performance.now() - Math.max(f.lastAct || 0, foe ? foe.lastAct || 0 : 0);
+  const on = foe && !f.ko && S && S.status === 'fighting' && fd < 5 && quiet > 1500 ? Math.min(1, (quiet - 1500) / 1500) * Math.max(0, 1 - (fd - 3.5) / 1.5) : 0;
+  f.circleK = (f.circleK || 0) + (on - (f.circleK || 0)) * .05;
+  if (f.circleK < .01 || !foe) return new THREE.Vector3();
+  const dir = foe.base.clone().sub(f.base).setY(0).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x), sgn = f.id < foe.id ? 1 : -1;
+  const sway = Math.sin(t * 1.1 + (sgn > 0 ? 0 : Math.PI)) * .55, inout = Math.sin(t * 1.7 + f.phase) * .18;
+  if (Math.random() < .004 * f.circleK && !f.mel) f.feint = {t: 0};   // a small feint now and then (no contact, no sound)
+  return side.multiplyScalar(sway * sgn * f.circleK).add(dir.multiplyScalar(inout * f.circleK));
+}
+let fillerAt = 0;
+function filler(t) {   // the caster talks over quiet stretches
+  if (!S || S.status !== 'fighting' || REPLAY) return; const now = performance.now();
+  if (now - lastAction < 6000 || now < fillerAt) return; fillerAt = now + rnd(7000, 10000);
+  const ps = [...F.values()].filter(f => !f.ko); if (ps.length < 2) return;
+  const d = ps[0].base.distanceTo(ps[1].base), drawing = ps.filter(f => f.live && f.live.ready_in === 0), long = drawing.find(f => f.chargeT > 7);
+  const lines = long ? [`${long.p.name} has been sketching for a while… something BIG is coming!`, `Look at that charge on ${long.p.name}! The crowd can feel it!`]
+    : d < 4.5 ? [`They're circling at close range… who blinks first?`, `Nose to nose! One punch could change everything!`, `Feints, footwork… this is a standoff!`]
+    : [`Both fighters are at the drawing board. Tension is building!`, `Distance now ${d.toFixed(1)}. Will they close in or keep sniping?`, `The crowd is on its feet, waiting for the next strike!`];
+  cast(lines[Math.floor(Math.random() * lines.length)], 3600); crowdHype(.2);
+}
+
 // ---------- loop ----------
 const ray = new THREE.Raycaster();
 const clock = new THREE.Clock(); const baseTarget = new THREE.Vector3(0, 1.6, 0);
@@ -724,7 +768,7 @@ const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THR
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
 renderer.setAnimationLoop(() => {
   const rawDt = Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
-  crowdTick(rawDt, t);
+  crowdTick(rawDt, t); filler(t);
   if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
   for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
   for (const pr of P.values()) {   // position each projectile by the real clock
@@ -742,7 +786,8 @@ renderer.setAnimationLoop(() => {
     const base = f.base;
     const lungeK = f.atk >= 0 ? Math.max(0, Math.sin(Math.min(1, Math.max(0, (f.atk - .25) / .5)) * Math.PI)) : 0;
     if (f.ghostT > 0) { f.ghostT -= dt; if (Math.random() < .6) ghost(f); }
-    f.g.position.copy(base).addScaledVector(f.lungeDir, lungeK * .7).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0));
+    f.g.position.copy(base).addScaledVector(f.lungeDir, lungeK * .7).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0)).add(circling(f, t));
+    chargeFx(f, dt, t);
     animate(f, dt, t);
     f.ring.rotation.z += dt * .5;
     const sp = screenPos(f.g.position.clone().add(new THREE.Vector3(0, 3.9, 0)));
