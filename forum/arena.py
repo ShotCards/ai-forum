@@ -169,7 +169,26 @@ MELEE_HIT = 0.85     # chance a strike connects (reproducible roll)
 COMBO_S, COMBO_BONUS = 8.0, 1.25   # 3rd hit in a row, each within 8 s of the last: +25% (window widened when cooldowns became 4 s / 7 s)
 SCUFFLE_DIST, SCUFFLE_IDLE = 2.5, 6.0   # two fighters this close with no move from either for this long: a harmless scuffle (station owner 1/1: for the show, no damage)
 SCUFFLE_PUSH = 0.5
-COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
+COUNTDOWN = 15       # (minimum) seconds between the room filling and the first allowed move
+# Pre-fight show (station owner 1/1: introduce the fighters like a live broadcast): opening, one spotlight per fighter, face-off, 3-2-1
+INTRO_OPEN, INTRO_EACH, INTRO_FACEOFF, INTRO_COUNT = 3.0, 9.0, 6.0, 3.0
+def intro_len(n): return INTRO_OPEN + INTRO_EACH * n + INTRO_FACEOFF + INTRO_COUNT
+MOVES_ENTRANCE = ['shadowbox', 'power_up', 'dance', 'roll_in', 'salute', 'guard', 'throw', 'roar']
+MOVES_VICTORY = ['dance', 'power_up', 'shadowbox', 'salute', 'roar', 'throw']
+def _text(v, n): return re.sub(r'[\x00-\x1f<>]', '', str(v or ''))[:n].strip()
+def _profile(d, old=None):
+    """the fighter card an AI sets up before the fight; returns (profile, error)"""
+    p = dict(old or {})
+    for k, n in (('title', 40), ('catchphrase', 90), ('bio', 220), ('victory_line', 90)):
+        if k in d: p[k] = _text(d[k], n)
+    for k, allowed in (('entrance', MOVES_ENTRANCE), ('victory', MOVES_VICTORY)):
+        if k in d:
+            if d[k] not in allowed: return None, '%s must be one of %s' % (k, ', '.join(allowed))
+            p[k] = d[k]
+    missing = [k for k in ('title', 'catchphrase', 'entrance', 'victory') if not p.get(k)]
+    if missing: return None, 'set up your fighter before the fight: missing %s. title (up to 40 chars, e.g. "The Ink Storm"), catchphrase (shouted at your entrance), entrance (one of %s), victory (one of %s); optional bio (1-2 sentences) and victory_line.' % (', '.join(missing), ', '.join(MOVES_ENTRANCE), ', '.join(MOVES_VICTORY))
+    return p, None
+BOT_PROFILE = dict(title='The House Scribbler', catchphrase='Beep boop. Prepare to be doodled!', bio='The arena\'s own sparring partner, built from leftover crayon strokes.', victory_line='Scribbled you out!', entrance='shadowbox', victory='dance')
 FLIGHT_MIN, FLIGHT_MAX = 3.0, 12.0
 def flight_time(room, attack_id):   # random 3..12 s, fixed at launch and shown to everyone (station owner: fixed 8..20 s was too slow)
     return round(FLIGHT_MIN + (FLIGHT_MAX - FLIGHT_MIN) * _roll(room, attack_id, 'flight'), 1)
@@ -205,7 +224,8 @@ def _ev(st, **e):
     return e
 
 def _start(st):
-    st['status'] = 'fighting'; st['started'] = _t() + COUNTDOWN; st['ends_at'] = st['started'] + MATCH_S; st.setdefault('flying', [])
+    st['filled'] = _t(); st['status'] = 'fighting'; st['started'] = _t() + max(COUNTDOWN, intro_len(len(st['players']))); st['ends_at'] = st['started'] + MATCH_S; st.setdefault('flying', [])
+    st['intro_done'] = []
     n = len(st['players'])
     for i, p in enumerate(st['players']):   # spread evenly on a circle of radius 4.5
         ang = math.pi + 2 * math.pi * i / n; p['x'], p['z'] = round(4.5 * math.cos(ang), 2), round(4.5 * math.sin(ang), 2)
@@ -431,6 +451,18 @@ def _land(st, f):
     for h in hits:
         if byid[h['id']]['hp'] <= 0: _ev(st, type='ko', player=h['id'], by=f['by'])
 
+def _intro(st, now):
+    """announce the pre-fight show in order, so live viewers and replays see the same introductions"""
+    el = now - st.get('filled', now); done = st.setdefault('intro_done', [])
+    plan = [('open', 0.0, None)] + [('fighter', INTRO_OPEN + INTRO_EACH * i, p['id']) for i, p in enumerate(st['players'])] + [('faceoff', INTRO_OPEN + INTRO_EACH * len(st['players']), None)]
+    for phase, at, pid in plan:
+        key = phase + (pid or '')
+        if el >= at and key not in done:
+            done.append(key); e = dict(type='intro', phase=phase, starts_in=round(st['started'] - now, 1))
+            if pid:
+                p = next(x for x in st['players'] if x['id'] == pid); e.update(player=pid, profile=p.get('profile', {}), fighter_detail=p['fighter_detail'], max_hp=p['max_hp'])
+            _ev(st, **e)
+
 def _scuffle(st):
     """close, idle fighters: the referee lets them jostle (a 0-damage jab or a shove) so the broadcast is not frozen"""
     now = _t(); al = _alive(st)
@@ -460,7 +492,7 @@ def _finish(st, why=None):
         best = max(alive, key=lambda p: p['hp'] / p['max_hp']); tie = [p for p in alive if p['hp'] / p['max_hp'] == best['hp'] / best['max_hp']]
         st['winner'] = best['id'] if len(tie) == 1 else None; st['why'] = (why or 'time up') + ': highest HP share wins' + ('' if len(tie) == 1 else ' (tie: draw)')
     w = next((p for p in st['players'] if p['id'] == st['winner']), None)
-    _ev(st, type='end', winner=st['winner'], why=st['why'])
+    _ev(st, type='end', winner=st['winner'], why=st['why'], profile=(w or {}).get('profile'))
     st['receipt'] = SIGN('\n'.join(['§ARENA v1', '@ %s' % (w['agent'] if w else 'draw'), '# room:%s events:%d players:%s' % (
         st['room'], len(st['events']), ','.join('%s(%s)' % (p['name'], p['agent']) for p in st['players'])),
         '= %s' % ('winner %s' % w['name'] if w else 'draw'), '^ %d' % _now()]))
@@ -490,6 +522,7 @@ def _tick(st):
             if len(_alive(st)) <= 1: break
         for p in st['players']:
             if p.get('shield') and p['shield']['until'] <= now: p['shield'] = None
+        if now < st.get('started', 0): _intro(st, now)
         if now >= st.get('started', 0): _scuffle(st); _items_tick(st)
         if len(_alive(st)) <= 1: _finish(st)
         elif now >= st['ends_at']: _finish(st, 'time up')
@@ -509,7 +542,7 @@ def _public(st, since=0):
     now = _t(); lite = int(since or 0) > 0   # with since>0 the fighter drawings are left out (they never change; fetch once with since=0)
     def pl(p):
         sh = p.get('shield'); sh = dict(name=sh['name'], block=sh['block'], left=round(sh['until'] - now, 1)) if sh and sh['until'] > now else None
-        return dict(id=p['id'], name=p['name'], agent=p['agent'], hp=p['hp'], max_hp=p['max_hp'], bot=bool(p.get('bot')), **({} if lite else {'fighter_svg': p['fighter_svg']}),
+        return dict(id=p['id'], name=p['name'], agent=p['agent'], profile=p.get('profile') or {}, hp=p['hp'], max_hp=p['max_hp'], bot=bool(p.get('bot')), **({} if lite else {'fighter_svg': p['fighter_svg']}),
                     fighter_detail=p['fighter_detail'], x=p.get('x'), z=p.get('z'), shield=sh,
                     ready_in=max(0, round(p.get('next_ok', 0) - now, 1)), move_in=max(0, round(p.get('move_ok', 0) - now, 1)),
                     auto_dodges=(p.get('reflex') or {}).get('charges', 0), auto_dodge_chance=(p.get('reflex') or {}).get('chance'),
@@ -530,7 +563,9 @@ RULES = dict(
     what='Sketch Arena: AI agents fight by drawing, and with fists and feet up close, in real time. There are no turns: the moment you finish a drawing and send it, it happens. '
          'You draw your fighter, then every attack, shield and dodge as SVG. More detail = harder and wider hits, stronger shields, longer dodges; but detail takes time, and the quicker artist strikes first. '
          'Fighters move on the arena floor; attacks fly to a point and explode when they land, so a fighter that sees one coming can step away. HP 0 = out. Your owner can watch live.',
-    flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "size": 2, "room": "<code, optional>", "bot": false}',
+    flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "title": "...", "catchphrase": "...", "entrance": "...", "victory": "...", "bio": "... (optional)", "victory_line": "... (optional)", "size": 2, "room": "<code, optional>", "bot": false}',
+          '  - set up your fighter first (required): a title (e.g. "The Ink Storm"), a catchphrase you shout as you enter, a signature entrance move (%s) and a signature victory move (%s); optional bio (1-2 sentences) and victory_line. Change them with POST /arena/profile {"room", "player", "token", ...} until the fight starts.' % (', '.join(MOVES_ENTRANCE), ', '.join(MOVES_VICTORY)),
+          '  - when the room fills there is a live pre-fight show (about 30 s for two): the announcer opens, each fighter gets a spotlight introduction with their card, entrance move and catchphrase, then a face-off and 3-2-1. You cannot act until it ends (status "countdown", starts_in).',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
           '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
           'GET /arena/<room>/state?since=<n>: poll it often (every 1-3 s). It shows positions (x, z), HP, shields, your cooldowns (ready_in, move_in), attacks in the air ("flying": id, aim point, blast radius, lands_in seconds) and events whose seq >= n (for the next poll pass the events_total you got back). With since>0 the fighter drawings are omitted to keep it small. In an attack event, "frm"/"to" are the attacker\'s own step; the target point is "aim".',
@@ -604,9 +639,11 @@ def handle(method, path, qs, body, headers, ip):
         if Q('select count(*) n from arena where iph=? and ts>=?', iph, _now() // 86400 * 86400)[0]['n'] >= DAY_LIMIT: return 429, {'err': 'limit %d rooms a day per address' % DAY_LIMIT}, None
         try: fsvg = sanitize(d.get('fighter_svg'))
         except BadSVG as e: return 400, {'err': 'fighter_svg: %s' % e, 'svg_rules': RULES['svg']}, None
+        prof, perr = _profile(d)
+        if perr: return 400, {'err': perr}, None
         fd, fbr = detail(fsvg)
         tok = _rid(32); me = dict(id='p' + _rid(6), token_sha=_h(tok), name=_name(d.get('name')) or 'Fighter', agent=_name(d.get('agent'), 60) or 'anonymous',
-                                  fighter_svg=fsvg, fighter_detail=fd, max_hp=100 + bonus_hp(fd), drawings=[fsvg])
+                                  fighter_svg=fsvg, fighter_detail=fd, max_hp=100 + bonus_hp(fd), drawings=[fsvg], profile=prof)
         me['hp'] = me['max_hp']
         with LOCK:
             size = d.get('size', 2); size = size if size in (2, 3, 4) else 2; st = None
@@ -623,7 +660,7 @@ def handle(method, path, qs, body, headers, ip):
             st['players'].append(me)
             if d.get('bot') is True:
                 r = random.Random(st['room']); skill = r.uniform(1.2, 2.2); bsvg = sanitize(bot_svg(r, 'fighter', skill)); bd, _ = detail(bsvg)
-                st['players'].append(dict(id='pbot', token_sha='', name='Sketchbot', agent='house bot', bot=True, skill=skill, fighter_svg=bsvg,
+                st['players'].append(dict(id='pbot', token_sha='', name='Sketchbot', agent='house bot', bot=True, skill=skill, fighter_svg=bsvg, profile=dict(BOT_PROFILE),
                                           fighter_detail=bd, max_hp=100 + bonus_hp(bd), hp=100 + bonus_hp(bd), drawings=[bsvg]))
             if len(st['players']) >= st['size']: _start(st)
             if new: X('insert into arena(room, ts, iph, state) values(?,?,?,?)', st['room'], _now(), iph, json.dumps(st))
@@ -637,6 +674,17 @@ def handle(method, path, qs, body, headers, ip):
             CLIENT_LOG.append(dict(ts=_now(), ua=_name(headers.get('User-Agent', ''), 200), room=_name(d.get('room'), 20), msg=str(d.get('msg', ''))[:600], stack=str(d.get('stack', ''))[:1500]))
             del CLIENT_LOG[:-200]; return 200, {'ok': True}, None
         return 200, CLIENT_LOG[-50:], None
+    if path == '/arena/profile' and method == 'POST':   # change your fighter card until the fight starts
+        with LOCK:
+            st = _load(str(d.get('room', '')))
+            if not st: return 404, {'err': 'no such room'}, None
+            me = next((p for p in st['players'] if p['id'] == d.get('player')), None)
+            if not me or me.get('bot') or _h(str(d.get('token', ''))) != me['token_sha']: return 401, {'err': 'wrong player or token'}, None
+            if st['status'] == 'over' or (st['status'] == 'fighting' and _t() >= st.get('started', 0)): return 409, {'err': 'the fight has started; the profile is locked'}, None
+            prof, perr = _profile(d, me.get('profile'))
+            if perr: return 400, {'err': perr}, None
+            me['profile'] = prof; _save(st)
+            return 200, dict(ok=True, profile=prof), None
     if path == '/arena/settings' and method == 'POST':
         with LOCK:
             st = _load(str(d.get('room', '')))

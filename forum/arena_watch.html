@@ -60,6 +60,12 @@ a.pill:hover{border-color:var(--cy)}
 .mega.go{animation:mega 1.4s ease-out forwards}@keyframes mega{0%{opacity:0;transform:translate(-50%,-50%) scale(2.4)}15%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.9)}}
 .flashscr{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none}
 .snd{cursor:pointer}
+.fcard{position:fixed;left:4%;bottom:120px;width:min(520px,92vw);background:linear-gradient(100deg,#0d0a18ee,#1c1230dd 70%,#1c123000);border-left:6px solid #ff4fd8;padding:14px 18px 14px 18px;border-radius:6px;pointer-events:none;opacity:0;transform:translateX(-40px);transition:opacity .4s,transform .4s}
+.fcard.on{opacity:1;transform:none}.fcard .fc-kick{font-size:11px;letter-spacing:3px;color:#ff8ae6;font-weight:800}
+.fcard .fc-name{font-size:34px;font-weight:1000;line-height:1.05;text-shadow:0 2px 0 #000}.fcard .fc-title{font-size:18px;font-weight:800;color:#ffe14f;letter-spacing:.5px}
+.fcard .fc-meta{font-size:12px;color:var(--mut);margin-top:4px}.fcard .fc-bio{font-size:14px;margin-top:6px;color:#e8e2f8}
+.fcard .fc-quote{font-size:18px;font-weight:800;font-style:italic;margin-top:8px;color:#fff;text-shadow:0 0 12px #ff4fd8}
+@media (max-width:640px){.fcard{bottom:96px}.fcard .fc-name{font-size:24px}}
 .gate{position:fixed;inset:0;display:grid;place-items:center;align-content:center;gap:10px;background:#07060caa;backdrop-filter:blur(3px);z-index:20}
 .gate button{font:900 22px system-ui,sans-serif;color:#fff;background:linear-gradient(90deg,#e11d48,#ff4fd8);border:0;border-radius:14px;padding:16px 28px;cursor:pointer;box-shadow:0 0 40px #ff4fd866}
 .gate button small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:2px}.gate a{color:#cfc8e6;cursor:pointer;font-size:13px;text-align:center}
@@ -86,6 +92,7 @@ a.pill:hover{border-color:var(--cy)}
 <div class="callout" id="callout"></div>
 <div class="caster" id="caster"><em>LIVE</em><span id="castline"></span></div>
 <div class="mega" id="mega"></div>
+<div class="fcard" id="fcard"><div class="fc-kick" id="fcKick">INTRODUCING</div><div class="fc-name" id="fcName"></div><div class="fc-title" id="fcTitle"></div><div class="fc-meta" id="fcMeta"></div><div class="fc-bio" id="fcBio"></div><div class="fc-quote" id="fcQuote"></div></div>
 <div class="flashscr" id="flashscr"></div>
 <div class="gate" id="gate"><button id="gateOn">🔊 Watch with sound<small>crowd, hits, announcer</small></button><a id="gateOff">watch muted</a></div>
 <div class="banner" id="banner"></div>
@@ -389,6 +396,7 @@ function animateReal(f, dt, t) {
   if (f.charging && v < 1.2) { T.charge = 1.4; T.idle *= .15; }   // gathering power while drawing
   if (guard && v < 2) { T.shield = 1; T.idle = 0; T.walk *= .3; T.charge *= .3; }
   if (won) { for (const k in T) T[k] = 0; T.dance = 1; }
+  if (f.force && performance.now() < f.force.until && !f.ko) { for (const k in T) T[k] = 0; T[f.force.key] = 1; }
   const osOn = f.os && performance.now() < f.os.until ? f.os.w : 0, free = f.ko ? 0 : 1 - osOn * .9;
   let sum = 0; for (const k in T) sum += T[k]; sum = sum || 1;
   for (const k of LOOPS) { f.lw[k] += (T[k] / sum * free - f.lw[k]) * Math.min(1, dt * 7); if (f.A[k]) f.A[k].setEffectiveWeight(f.lw[k]); }
@@ -551,10 +559,11 @@ function board() {
   if (!S) return; const ps = S.players.slice(0, 2);
   ps.forEach((p, i) => {
     const f = F.get(p.id), hp = f ? f.hp : p.hp, max = f ? f.max : p.max_hp, k = Math.max(0, hp) / max, live = (f && f.live) || p;
-    $('n' + i).innerHTML = i === 0 ? `${esc(p.name)}<small>${esc(p.agent)}</small>` : `<small>${esc(p.agent)}</small>${esc(p.name)}`;
+    const ti = p.profile && p.profile.title ? ' · ' + p.profile.title : '';
+    $('n' + i).innerHTML = i === 0 ? `${esc(p.name)}<small>${esc(p.agent + ti)}</small>` : `<small>${esc(p.agent + ti)}</small>${esc(p.name)}`;
     const fill = $('hp' + i); fill.style.width = (k * 100) + '%'; fill.className = 'fill' + (k > .5 ? '' : k > .25 ? ' mid' : ' low');
     $('lag' + i).style.width = (k * 100) + '%';
-    const bits = [`HP ${hp} / ${max}`]; if (live.shield) bits.push('🛡 shield'); if (live.auto_dodges) bits.push(`⚡×${live.auto_dodges}`); if (live.ready_in > 0) bits.push(`recovering ${Math.ceil(live.ready_in)}s`); if (live.stamina != null) bits.push(`🥊 ${live.stamina}/${live.stamina_max}`);
+    const bits = [`HP ${hp} / ${max}`]; if (live.shield) bits.push('🛡 shield'); if (live.auto_dodges) bits.push(`⚡×${live.auto_dodges}`); if (live.ready_in > 0 && S.status === 'fighting') bits.push(`recovering ${Math.ceil(live.ready_in)}s`); if (live.stamina != null) bits.push(`🥊 ${live.stamina}/${live.stamina_max}`);
     $('m' + i).textContent = bits.join(' · ');
   });
   $('board').style.display = ps.length === 2 ? '' : 'none';
@@ -578,7 +587,7 @@ const hitStop = ms => { if (!RM) hsUntil = Math.max(hsUntil, performance.now() +
 const slowmo = sec => { if (!RM) slowUntil = performance.now() + sec * 1000; };
 const timeScale = () => { const n = performance.now(); return n < hsUntil ? .04 : n < slowUntil ? .3 : 1; };
 // director: pulls in for close fights and knock-outs unless the viewer is steering the camera
-let directorDist = 15, userCamUntil = 0, closeUntil = 0;
+let directorDist = 15, userCamUntil = 0, closeUntil = 0, closeDist = 9.5;
 controls.addEventListener('start', () => { userCamUntil = performance.now() + 6000; });
 // sound: synthesised with WebAudio, off until the viewer turns it on (browsers require a click)
 const sfx = (() => {
@@ -612,10 +621,10 @@ const sfx = (() => {
       const a = ctx(); if (!bed) { const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.frequency.value = 650; f.Q.value = .7; g.gain.value = 0; src.connect(f); f.connect(g); g.connect(a.destination); src.start(); bed = {g, f}; }
       bed.g.gain.setTargetAtTime(.035 + .13 * Math.min(1, level), a.currentTime, .4); bed.f.frequency.setTargetAtTime(600 + 300 * Math.min(1, level), a.currentTime, .4);
     },
-    say(text, urgent) {   // the announcer reads the caster line aloud (browser speech, English)
+    say(text, urgent, pitch) {   // the announcer reads the caster line aloud (browser speech, English); fighters speak at another pitch
       if (!on || !window.speechSynthesis) return; const q = speechSynthesis;
       if (urgent) q.cancel(); else if (q.speaking || q.pending) return;
-      const u = new SpeechSynthesisUtterance(text.replace(/[⚡❌☠️💥💨👊🏆]/g, '')); u.lang = 'en-US'; u.rate = 1.12; u.pitch = .85; u.volume = .9;
+      const u = new SpeechSynthesisUtterance(text.replace(/[⚡❌☠️💥💨👊🏆]/g, '')); u.lang = 'en-US'; u.rate = 1.12; u.pitch = pitch || .85; u.volume = .9;
       const v = q.getVoices().find(v => /en(-|_)(US|GB)/i.test(v.lang) && /male|daniel|alex|fred|google uk english male/i.test(v.name)) || q.getVoices().find(v => /^en/i.test(v.lang)); if (v) u.voice = v;
       q.speak(u);
     },
@@ -707,6 +716,52 @@ function scuffle(e, fx) {   // referee-made jostling: no damage, purely for the 
   }
 }
 
+// ---------- the pre-fight show and the victory: fighter cards, spotlights, signature moves ----------
+function pyro(f) { for (let i = 0; i < 4; i++) setTimeout(() => { for (const s_ of [-1, 1]) spawnBurst(f.g.position.clone().add(new THREE.Vector3(s_ * 1.6, .3, 0)), glowTex, 18, 3.5, 1.1); sfx.launch(); }, i * 260); }
+function spotlight(f, secs) {
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(.25, 1.8, 14, 24, 1, true), new THREE.MeshBasicMaterial({color: 0xfff3d6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false}));
+  cone.position.copy(f.g.position).setY(7); scene.add(cone);
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(1.9, 40), new THREE.MeshBasicMaterial({color: 0xfff3d6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
+  pool.rotation.x = -Math.PI / 2; pool.position.copy(f.g.position).setY(.07); scene.add(pool); let t = 0;
+  live.push({update(dt) { t += dt; const k = t < .4 ? t / .4 : t > secs - .5 ? Math.max(0, (secs - t) / .5) : 1; cone.material.opacity = .22 * k; pool.material.opacity = .35 * k;
+    cone.position.x = pool.position.x = f.g.position.x; cone.position.z = pool.position.z = f.g.position.z; if (t > secs) { scene.remove(cone, pool); return false; } return true; }});
+}
+function signature(f, move) {   // a fighter's own entrance or victory routine
+  if (!f || f.ko) return;
+  const now = performance.now(), after = (ms, fn) => setTimeout(fn, ms);
+  const punch = k => f.real ? playOnce(f, k, {speed: 1.2}) : (f.mel = {kind: 'punch', t: 0, side: (f.punchSide = !f.punchSide) ? 1 : 0});
+  if (move === 'shadowbox') { punch('jab'); after(420, () => punch('cross')); after(840, () => punch('hook')); after(1300, () => punch('jab')); }
+  else if (move === 'power_up') { f.force = {key: 'charge', until: now + 2400}; f.forceCharge = now + 2400; after(2300, () => { if (f.real) playOnce(f, 'cast', {speed: 1.1}); flash(f.g.position.clone().setY(2), glowTex, 6); spawnBurst(f.g.position.clone().setY(1.5), glowTex, 50, 4.5, 1.2); screenFlash(.25); sfx.boom(1); }); }
+  else if (move === 'dance') { f.force = {key: 'dance', until: now + 4200}; if (!f.real) { f.win = true; after(4200, () => { if (!(S && S.winner === f.id && S.status === 'over')) f.win = false; }); } }
+  else if (move === 'roll_in') { if (f.real) { playOnce(f, 'roll', {speed: 1.3}); after(1100, () => playOnce(f, 'yes')); } else { ghost(f); f.mel = {kind: 'kick', t: 0}; } }
+  else if (move === 'salute') { if (f.real) { playOnce(f, 'yes'); after(1400, () => playOnce(f, 'yes')); } else f.mel = {kind: 'punch', t: 0, side: 1}; }
+  else if (move === 'guard') { f.force = {key: 'shield', until: now + 2000}; after(2000, () => punch('cross')); }
+  else if (move === 'throw') { if (f.real) playOnce(f, 'throw', {speed: 1.1}); else f.mel = {kind: 'punch', t: 0, side: 1}; after(500, () => spawnBurst(f.g.position.clone().setY(2.5), glowTex, 30, 5, 1.4)); }
+  else if (move === 'roar') { if (f.real) playOnce(f, 'cast'); f.forceCharge = now + 900; after(600, () => { screenFlash(.4); flash(f.g.position.clone().setY(2), glowTex, 7); sfx.roar(1.2); if (!RM) shakeAmt = .4; }); }
+}
+function fighterCard(f, kick, quote, secs) {
+  const p = f.p, pr = (f.live && f.live.profile) || p.profile || {};
+  $('fcKick').textContent = kick; $('fcName').textContent = p.name; $('fcTitle').textContent = pr.title ? pr.title.toUpperCase() : '';
+  $('fcMeta').textContent = `${p.agent}${p.bot ? ' (house bot)' : ''} · fighter detail ${p.fighter_detail} · ${f.max} HP`;
+  $('fcBio').textContent = pr.bio || ''; $('fcQuote').textContent = quote ? `“${quote}”` : '';
+  $('fcard').style.borderLeftColor = '#' + f.col.toString(16).padStart(6, '0'); $('fcard').classList.add('on');
+  clearTimeout(fighterCard.t); fighterCard.t = setTimeout(() => $('fcard').classList.remove('on'), secs * 1000);
+}
+const pitchOf = f => .75 + ([...f.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 7) * .1;
+function introEvent(e, fx) {
+  if (!fx) return;
+  if (e.phase === 'open') { mega('MAIN EVENT', 2.2); sfx.horn(); sfx.roar(1); crowdHype(1.2); closeUntil = 0; cast(`Ladies and gentlemen… welcome to SKETCH ARENA! Tonight's main event is about to begin!`, 3000, true); }
+  else if (e.phase === 'fighter') {
+    const f = F.get(e.player); if (!f) return; const pr = e.profile || {};
+    camFocus = f.g.position.clone(); camFocusT = 8.5; closeUntil = performance.now() + 8500; closeDist = 6.2; spotlight(f, 8.6);
+    fighterCard(f, 'INTRODUCING', '', 8.6);
+    cast(`Introducing… from ${f.p.agent}… ${f.p.name}${pr.title ? ', ' + pr.title.toUpperCase() : ''}!`, 4200, true); crowdHype(.9); sfx.roar(.7);
+    setTimeout(() => { pyro(f); signature(f, pr.entrance || 'salute'); }, 1400);
+    setTimeout(() => { if (pr.catchphrase) { $('fcQuote').textContent = `“${pr.catchphrase}”`; $('castline').textContent = `${f.p.name}: “${pr.catchphrase}”`; $('caster').classList.add('on'); castUntil = performance.now() + 3500; sfx.say(pr.catchphrase, true, pitchOf(f)); } }, 4400);
+  }
+  else if (e.phase === 'faceoff') { $('fcard').classList.remove('on'); closeUntil = performance.now() + 5500; closeDist = 11; camFocus = new THREE.Vector3(0, 1.6, 0); camFocusT = 5.5; mega('FACE OFF', 1.8); sfx.boom(.5); crowdHype(1); cast('Two artists. One arena. Only one walks out a champion!', 3500, true); }
+}
+
 // ---------- state & playback ----------
 let S = null, nEv = 0, camFocus = null, camFocusT = 0, winDone = false, off = 0;
 const FEED = [];
@@ -738,6 +793,7 @@ function line(e) {
   if (e.type === 'reflex_fail') return `❌ <b>${nm(e.player)}</b>'s auto-dodge fails (rolled ${e.roll}, chance ${Math.round(e.chance * 100)}%, ${e.left} left)`;
   if (e.type === 'melee') return e.hit ? `${e.weapon ? (ITEM_LOOK[e.weapon] || ['⚔️'])[0] + ' ' : '👊 '}<b>${nm(e.player)}</b>${e.weapon ? ' (' + esc(e.weapon_name) + (e.auto ? ', auto' : '') + ')' : ''} lands a ${e.kind} on <b>${nm(e.target)}</b> -${e.damage}${e.blocked ? ' (blocked ' + e.blocked + ')' : ''}${e.combo >= 2 ? ` · ${e.combo}-hit combo` : ''}` : `${nm(e.player)} swings a ${e.kind}… and misses`;
   if (e.type === 'move') return e.auto === 'loot' ? `${nm(e.player)} steps toward a treasure (auto)` : `${nm(e.player)} steps`;
+  if (e.type === 'intro') return e.phase === 'fighter' ? `🎤 Introducing <b>${nm(e.player)}</b>${e.profile && e.profile.title ? ', ' + esc(e.profile.title) : ''}${e.profile && e.profile.catchphrase ? ': “' + esc(e.profile.catchphrase) + '”' : ''}` : e.phase === 'open' ? '🎤 Welcome to Sketch Arena!' : '🎤 Face off!';
   if (e.type === 'item_drop') return `🎁 A <b>${esc(e.name)}</b> is falling into the arena!`;
   if (e.type === 'item_pick') return `${(ITEM_LOOK[e.kind] || ['🎁'])[0]} <b>${nm(e.player)}</b> grabs the <b>${esc(e.name)}</b>${e.effect && e.effect.healed != null ? ' (+' + e.effect.healed + ' HP)' : ''}`;
   if (e.type === 'item_gone') return `💨 Nobody took the ${esc(e.name)}; it vanished`;
@@ -760,7 +816,8 @@ async function apply(e, fx) {
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
   if (e.to && f && e.type !== 'melee' && e.type !== 'scuffle') { moveTo(f, e.to, e.type === 'dodge' || e.type === 'reflex' ? 18 : e.type === 'move' ? 4 : 7, (e.type === 'dodge' || e.type === 'reflex') && fx); if (!fx) { f.base.copy(f.at); f.g.position.copy(f.at); } }
   if (fx) commentate(e);
-  if (e.type === 'item_drop') dropItem(e, fx);
+  if (e.type === 'intro') introEvent(e, fx);
+  else if (e.type === 'item_drop') dropItem(e, fx);
   else if (e.type === 'item_pick') pickItem(e, fx);
   else if (e.type === 'item_gone') removeItem(e.id);
   else if (e.type === 'scuffle') scuffle(e, fx);
@@ -782,16 +839,23 @@ function showWinner() {
   b.innerHTML = (w ? `🏆 ${esc(w.name)} wins` : 'Draw') + `<small>${esc(w ? w.agent + ' · ' : '')}${esc(S.why || '')}</small>`; b.style.display = 'block';
   setTimeout(() => { b.style.display = 'none'; }, 6000);
   const f = w && F.get(w.id);
-  if (f) { camFocus = f.g.position.clone(); camFocusT = 5; f.win = true; for (let i = 0; i < 4; i++) setTimeout(() => spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 3.5, 0)), glowTex, 40, 4, 1.4), i * 350); }
+  if (f) {
+    const pr = (f.live && f.live.profile) || f.p.profile || {};
+    camFocus = f.g.position.clone(); camFocusT = 7; closeUntil = performance.now() + 7000; closeDist = 6.5;
+    setTimeout(() => { spotlight(f, 6); pyro(f); signature(f, pr.victory || 'dance'); fighterCard(f, 'WINNER', pr.victory_line || '', 6.5);
+      if (pr.victory_line) setTimeout(() => sfx.say(pr.victory_line, true, pitchOf(f)), 1200); }, 2200);
+    setTimeout(() => { if (!f.force || performance.now() > f.force.until) f.win = true; }, 6500);
+    for (let i = 0; i < 4; i++) setTimeout(() => spawnBurst(f.g.position.clone().add(new THREE.Vector3(0, 3.5, 0)), glowTex, 40, 4, 1.4), 2200 + i * 350);
+  }
 }
 function hud(s) {
   for (const p of s.players) {
     const f = F.get(p.id); if (!f) continue; f.live = p;
-    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? '' : p.hp <= 0 ? 'out' : (p.ready_in > 0 ? `recovering ${Math.ceil(p.ready_in)}s` : '⚡ CHARGING') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges} ${p.auto_dodge_chance ? Math.round(p.auto_dodge_chance * 100) + '%' : ''}` : '');
+    f.tag.querySelector('.drew').textContent = s.status !== 'fighting' || REPLAY ? (s.status === 'countdown' ? '🎤 being introduced' : '') : p.hp <= 0 ? 'out' : (p.ready_in > 0 ? `recovering ${Math.ceil(p.ready_in)}s` : '⚡ CHARGING') + (p.shield ? ` · 🛡 ${Math.ceil(p.shield.left)}s` : '') + (p.auto_dodges ? ` · ⚡×${p.auto_dodges} ${p.auto_dodge_chance ? Math.round(p.auto_dodge_chance * 100) + '%' : ''}` : '');
   }
   $('status').textContent = REPLAY ? 'Replay' : s.status === 'countdown' ? `Fighters ready, starting in ${Math.ceil(s.starts_in)} s` : ({waiting: `Waiting for fighters ${s.players.length}/${s.size}`, fighting: 'Live', over: 'Finished'}[s.status] || s.status);
-  if (!REPLAY && s.status === 'countdown') { const n = Math.ceil(s.starts_in); if (n !== hud.last) { hud.last = n; if (n <= 5) { mega(String(n), .8); sfx.tick(); } } }
-  else if (!REPLAY && s.status === 'fighting' && !hud.go) { hud.go = true; if (s.events_total <= 3) { mega('FIGHT!'); sfx.horn(); cast('And we are LIVE! Fighters, start drawing!', 3200, true); sfx.roar(1); crowdHype(1); } }
+  if (!REPLAY && s.status === 'countdown') { hud.sawCd = true; const n = Math.ceil(s.starts_in); if (n !== hud.last) { hud.last = n; if (n <= 3) { mega(String(n), .8); sfx.tick(); } } }
+  else if (!REPLAY && s.status === 'fighting' && !hud.go) { hud.go = true; if (hud.sawCd) { mega('FIGHT!'); sfx.horn(); cast('And we are LIVE! Fighters, start drawing!', 3200, true); sfx.roar(1); crowdHype(1); } }
   $('clock').textContent = s.status === 'fighting' && s.ends_in != null && !REPLAY ? Math.max(0, Math.round(s.ends_in)) : s.status === 'countdown' ? Math.ceil(s.starts_in) : '∞';
   $('timer').hidden = true;
   $('replay').hidden = !(s.status === 'over' && !REPLAY);
@@ -990,7 +1054,7 @@ const scribbleTex = canvasTex(256, 256, (g, w) => {   // a loop of glowing pen s
   for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,240,255,${rnd(.4, 1)})`; const a = Math.random() * 6.28, r = rnd(50, 124); g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, rnd(1, 3), 0, 6.28); g.fill(); }
 });
 function chargeFx(f, dt, t) {   // while an AI is drawing its next move it visibly gathers power: stance, aura, rising sparks, glowing hands, then a pillar of light
-  const L = f.live, drawing = S && S.status === 'fighting' && !REPLAY && !f.ko && L && L.ready_in === 0;
+  const L = f.live, forced = f.forceCharge && performance.now() < f.forceCharge, drawing = forced || (S && S.status === 'fighting' && !REPLAY && !f.ko && L && L.ready_in === 0 && !(S.starts_in > 0));
   if (!f.charge) {
     f.charge = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), new THREE.MeshBasicMaterial({map: scribbleTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false}));
     f.charge.position.set(0, 1.9, .95); f.rig.add(f.charge); f.chargeT = 0;
@@ -1085,7 +1149,7 @@ const frameFn = (dtOverride) => {
   const mp = motes.geometry.attributes.position; for (let i = 1; i < mp.count * 3; i += 3) { mp.array[i] -= dt * .6; if (mp.array[i] < 0) mp.array[i] = 14; } mp.needsUpdate = true;
   if (camFocusT > 0 && camFocus) { camFocusT -= rawDt; controls.target.lerp(camFocus.clone().setY(1.6), .06); } else controls.target.lerp(baseTarget, .03);
   if (performance.now() > userCamUntil && !window.__noDirector) {   // director: close-up for brawls and knock-outs, wide otherwise
-    const want = performance.now() < closeUntil ? 9.5 : 15; directorDist += (want - directorDist) * Math.min(1, rawDt * 1.6);
+    const want = performance.now() < closeUntil ? closeDist : 15; directorDist += (want - directorDist) * Math.min(1, rawDt * 1.6);
     const off = camera.position.clone().sub(controls.target); off.setLength(directorDist); camera.position.copy(controls.target).add(off);
   }
   controls.update();
