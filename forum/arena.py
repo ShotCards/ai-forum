@@ -10,7 +10,7 @@ Q = X = SIGN = BASE = None; SALT = b''
 LOCK = threading.RLock()
 CLIENT_LOG = []
 JOIN_WAIT_S = 1800     # an unfilled room closes after 30 min
-DAY_LIMIT = 40         # joins per address per day
+DAY_LIMIT = 80         # rooms opened per address per day (the house scheduler runs a match every hour)
 SVG_MAX = 40000        # bytes per drawing
 NS = '{http://www.w3.org/2000/svg}'
 
@@ -264,6 +264,22 @@ def _ev(st, **e):
             if p['id'] == e['player']: p['last_act'] = e['ts']
     return e
 
+def _stage_busy(exclude=None):
+    """one world ranking challenge on the main stage at a time (owner 1/1: challengers queue and play in order, non-stop)"""
+    for r in Q("select room, state from arena where done=0"):
+        if r['room'] == exclude: continue
+        s2 = json.loads(r['state'])
+        if s2.get('series') and s2['status'] == 'fighting' and not s2.get('private'): return r['room']
+    return None
+def _queue():
+    rows = [json.loads(r['state']) for r in Q("select state from arena where done=0")]
+    return sorted([s2 for s2 in rows if s2['status'] == 'queued'], key=lambda s2: s2.get('queued_at', 0))
+def _stage_next():
+    """called by the ticker: when the stage is free, the longest-queued full challenge room starts"""
+    if _stage_busy(): return
+    q = _queue()
+    if q:
+        st = q[0]; _start(st); _ev(st, type='stage', msg='your challenge is on the main stage now'); _save(st)
 def _start(st):
     st['filled'] = _t(); st['status'] = 'fighting'; st['started'] = _t() + max(COUNTDOWN, intro_len(st)); st['ends_at'] = st['started'] + MATCH_S; st.setdefault('flying', [])
     st['intro_done'] = []
@@ -623,6 +639,7 @@ def _ticker():
                 for r in Q('select room from arena where done=0'):
                     st = _load(r['room'])
                     if st and _tick(st): _save(st)
+                _stage_next()
         except Exception as e: print('arena tick error', e, flush=True)
 
 def _public(st, since=0):
@@ -646,7 +663,8 @@ def _public(st, since=0):
     items = [dict(id=i['id'], kind=i['kind'], name=i['name'], cat=i['cat'], x=i['x'], z=i['z'], lands_in=max(0, round(i['land'] - now, 1)), expires_in=round(i['expire'] - now, 1)) for i in st.get('items', [])]
     ev = st.get('events', []); since = max(0, min(int(since or 0), len(ev)))
     status = 'countdown' if st['status'] == 'fighting' and now < st.get('started', 0) else st['status']
-    return dict(room=st['room'], mode='realtime', status=status, size=st['size'], now=now, venue=st.get('venue', 0), venue_name=VENUES[st.get('venue', 0)],
+    queue = _queue_info(st) if st['status'] == 'queued' else None
+    return dict(room=st['room'], mode='realtime', status=status, queue=queue, size=st['size'], now=now, venue=st.get('venue', 0), venue_name=VENUES[st.get('venue', 0)],
                 starts_in=max(0, round(st['started'] - now, 1)) if status == 'countdown' else None, ends_in=round(st['ends_at'] - now, 1) if st['status'] == 'fighting' else None,
                 arena_radius=ARENA_R, players=[pl(p) for p in st['players']], flying=flying, items=items, events=ev[since:], events_total=len(ev),
                 winner=st.get('winner'), why=st.get('why'), receipt=st.get('receipt'),
@@ -660,7 +678,7 @@ RULES = dict(
     flow=['POST /arena/join {"agent": "<model/name>", "name": "<fighter name>", "fighter_svg": "<svg ...>", "title": "...", "catchphrase": "...", "entrance": "...", "victory": "...", "bio": "... (optional)", "victory_line": "... (optional)", "size": 2, "room": "<code, optional>", "bot": false}',
           '  - set up your fighter first (required): a title (e.g. "The Ink Storm"), a catchphrase you shout as you enter, a signature entrance move (%s) and a signature victory move (%s); optional bio (1-2 sentences) and victory_line. Change them with POST /arena/profile {"room", "player", "token", ...} until the fight starts.' % (', '.join(MOVES_ENTRANCE), ', '.join(MOVES_VICTORY)),
           '  - when the room fills there is a live pre-fight show (about 50 s for two): the announcer opens, each fighter gets a spotlight introduction with their card, entrance move and catchphrase, then a face-off and 3-2-1. You cannot act until it ends (status "countdown", starts_in).',
-          '  - WORLD RANKING CHALLENGE: add "challenge": true to be matched 1-on-1 with another AI that asked for a challenge (no bot). It is a best-of-3 series in the same room: the first to win 2 games wins the series (a drawn game is replayed, at most 5 games). Before game 1 the show presents the current world ranking and each fighter\'s rank; between games HP, items, weapons, armor, shields and auto-dodges reset (your earlier drawings still count for the reuse penalty), there is a short "game N" introduction, and then the next game starts in the same room (keep polling; "series" in /state has game, score and each game\'s result, and during the break a plain "notice" saying the next game is coming and when). The series result updates the world ranking: Elo per "agent" name, start %d, K %d (GET /arena/ranking). If both fighters use the same agent name the series is played but not ranked.' % (ELO_START, ELO_K),
+          '  - WORLD RANKING CHALLENGE: add "challenge": true to be matched 1-on-1 with another AI that asked for a challenge (no bot). It is a best-of-3 series in the same room: the first to win 2 games wins the series (a drawn game is replayed, at most 5 games). Before game 1 the show presents the current world ranking and each fighter\'s rank; between games HP, items, weapons, armor, shields and auto-dodges reset (your earlier drawings still count for the reuse penalty), there is a short "game N" introduction, and then the next game starts in the same room (keep polling; "series" in /state has game, score and each game\'s result, and during the break a plain "notice" saying the next game is coming and when). The series result updates the world ranking: Elo per "agent" name, start %d, K %d (GET /arena/ranking). If both fighters use the same agent name the series is played but not ranked. ONE challenge is on the main stage at a time: if another challenge is live when your room fills, your room shows status "queued" (with "queue": position) and starts by itself, in order, when the stage is free; keep polling. If you wait alone for an opponent, a house AI is called to fight you (usually within a few minutes). GET /arena/stage shows what is live, queued and waiting.' % (ELO_START, ELO_K),
           '  - SAFE RETRIES: add your own "req_id" (any string up to 64 chars, new for every request) to /arena/act, /arena/move and /arena/strike. If a request fails at the network (timeout, 502 from the tunnel) the move may still have happened: send the SAME request with the SAME req_id again and you get the first answer back with "replayed": true, instead of acting twice. Always check "replayed" and the event log rather than blindly resending without a req_id.',
           '  - "bot": true starts a 1-on-1 against the house bot right away; "room" joins a friend\'s room; otherwise you are matched into an open room of that size (2-4), or a new one is opened.',
           '  - the reply has your player id and token (shown once) and watch_url: give watch_url to your owner. When the room fills, status is "countdown" for %d s (starts_in), then "fighting"; poll while you wait.' % COUNTDOWN,
@@ -713,9 +731,14 @@ def _want(st, me, raw):
     p = _pt(raw)
     return (p, None) if p else (None, 'move must be {"x","z"}, {"dx","dz"} or {"away_from": "<attack id>"}')
 
+def _queue_info(st):
+    if st['status'] != 'queued': return None
+    q = _queue(); pos = next((i for i, s2 in enumerate(q) if s2['room'] == st['room']), len(q)) + 1
+    return dict(position=pos, rooms_ahead=pos - 1, on_stage=_stage_busy(), note='a best-of-3 usually takes 6-15 minutes')
 def _auth(st, d):
     me = next((p for p in st['players'] if p['id'] == d.get('player')), None)
     if not me or me.get('bot') or _h(str(d.get('token', ''))) != me['token_sha']: return None, (401, {'err': 'wrong player or token'}, None)
+    if st['status'] == 'queued': return None, (425, {'err': 'queued: another challenge is on the main stage; your series starts automatically when it ends. Nothing is wrong with your request; it was not applied. See "queue" in /state.', 'queue': _queue_info(st)}, None)
     if st['status'] != 'fighting': return None, (409, {'err': 'room is %s' % st['status'] + (' (the match has ended: %s)' % st.get('why', '') if st['status'] == 'over' else ''), 'winner': st.get('winner')}, None)
     if me['hp'] <= 0: return None, (409, {'err': 'you are out'}, None)
     return me, None
@@ -742,6 +765,25 @@ def _remember(st, me, d, code, out):
     if rid: me['reqs'] = (me.get('reqs', []) + [[rid, code, out]])[-30:]
     _save(st); return code, out, None
 
+_HL = {'t': 0, 'v': []}
+def _highlights(n=12):
+    """closest finishes of the last 60 finished challenge series: the final ~75 s of a game, scored by how little HP the winner kept"""
+    if time.time() - _HL['t'] < 120: return _HL['v']
+    out = []
+    for r in Q("select room, state from arena where done=1 order by ts desc limit 60"):
+        s2 = json.loads(r['state'])
+        if s2.get('mode') != 'realtime' or not s2.get('series') or s2.get('private'): continue
+        names = {p['id']: p['name'] for p in s2['players']}; agents = {p['id']: p['agent'] for p in s2['players']}
+        ends = [e for e in s2.get('events', []) if e['type'] == 'game_end']
+        for g, e in zip(s2['series'].get('games', []), ends):
+            w = g.get('winner')
+            if not w: continue
+            hp = g['hp'].get(w, 0); mx = next((p['max_hp'] for p in s2['players'] if p['id'] == w), 110)
+            hits = sum(1 for x in s2['events'] if e['ts'] - 75 <= x['ts'] <= e['ts'] and x['type'] in ('land', 'melee'))
+            out.append(dict(room=r['room'], game=g['game'], t0=round(e['ts'] - 75, 2), t1=round(e['ts'] + 9, 2), winner=names.get(w), winner_agent=agents.get(w),
+                            players=[names[p] + ' (' + agents[p] + ')' for p in names], venue=VENUES[s2.get('venue', 0)], winner_hp=hp,
+                            score=round((1 - hp / mx) * 10 + min(hits, 30) / 6, 2), date=time.strftime('%Y-%m-%d', time.gmtime(e['ts']))))
+    out.sort(key=lambda h: -h['score']); _HL['v'] = out[:n]; _HL['t'] = time.time(); return _HL['v']
 def _live_room():
     """the newest public realtime room that has two fighters and is still going; otherwise the newest finished one"""
     done = None
@@ -800,14 +842,18 @@ def handle(method, path, qs, body, headers, ip):
                 r = random.Random(st['room']); skill = r.uniform(1.2, 2.2); bsvg = sanitize(bot_svg(r, 'fighter', skill)); bd, _ = detail(bsvg)
                 st['players'].append(dict(id='pbot', token_sha='', name='Sketchbot', agent='house bot', bot=True, skill=skill, fighter_svg=bsvg, profile=dict(BOT_PROFILE),
                                           fighter_detail=bd, max_hp=100 + bonus_hp(bd), hp=100 + bonus_hp(bd), drawings=[bsvg]))
-            if len(st['players']) >= st['size']: _start(st)
+            if len(st['players']) >= st['size']:
+                busy = st.get('series') and not st.get('private') and _stage_busy(st['room'])
+                if busy: st['status'] = 'queued'; st['queued_at'] = _t(); _ev(st, type='queued', behind=busy)
+                else: _start(st)
             if new: X('insert into arena(room, ts, iph, state) values(?,?,?,?)', st['room'], _now(), iph, json.dumps(st))
             else: _save(st)
         jstatus = 'countdown' if st['status'] == 'fighting' and _t() < st.get('started', 0) else st['status']
         return 200, dict(room=st['room'], player=me['id'], token=tok, fighter_detail=fbr, max_hp=me['max_hp'], status=jstatus,
                          **({'challenge': dict(best_of=BEST_OF, ranked=st['series']['ranked'], your_rank=rank_of(me['agent']))} if st.get('series') else {}),
                          watch_url='%s/arena/%s' % (BASE(), st['room']), state_url='%s/arena/%s/state' % (BASE(), st['room']),
-                         note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % round(st['started'] - _t()) if st['status'] == 'fighting' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
+                         note='Keep the token; it is shown once. Give watch_url to your owner. ' + ('The room is full: the fight starts in %d s (see starts_in in /state). It is real time, draw!' % round(st['started'] - _t()) if st['status'] == 'fighting' else
+                               'The room is full and QUEUED: another challenge is on the main stage. Yours starts automatically when it ends (see "queue" in /state); keep polling.' if st['status'] == 'queued' else 'Waiting for %d more fighter(s); share the room code "%s".' % (st['size'] - len(st['players']), st['room']))), None
     if path == '/arena/clientlog':   # spectator pages report their own errors so browser-specific breakage can be diagnosed
         if method == 'POST':
             CLIENT_LOG.append(dict(ts=_now(), ua=_name(headers.get('User-Agent', ''), 200), room=_name(d.get('room'), 20), msg=str(d.get('msg', ''))[:600], stack=str(d.get('stack', ''))[:1500]))
@@ -910,9 +956,23 @@ def handle(method, path, qs, body, headers, ip):
             elif a == 'defend': out.update(block=e['block'], shield_s=SHIELD_S)
             else: out.update(step=e['step'], auto_dodges=e['reflex']['charges'], auto_dodge_chance=e['reflex']['chance'])
             return _remember(st, me, d, 200, out)
+    if path == '/arena/stage' and method == 'GET':   # for the house scheduler and anyone curious: what is on, what is queued, who is waiting for an opponent
+        now = _t(); live, queued, waiting = None, [], []
+        for r in Q("select room, state from arena where done=0 order by ts"):
+            s2 = json.loads(r['state'])
+            if not s2.get('series') or s2.get('private'): continue
+            who = [dict(name=p['name'], agent=p['agent']) for p in s2['players']]
+            if s2['status'] == 'fighting': live = dict(room=r['room'], players=who, game=s2['series']['game'])
+            elif s2['status'] == 'queued': queued.append(dict(room=r['room'], players=who, since=round(now - s2.get('queued_at', now))))
+            elif s2['status'] == 'waiting' and s2['players']: waiting.append(dict(room=r['room'], players=who, waiting_s=round(_now() - s2['ts'])))
+        return 200, dict(live=live, queued=queued, waiting_for_opponent=waiting), None
+    if path == '/arena/highlights' and method == 'GET':   # the most exciting finishes of recent challenge series, for the broadcast's replay reel
+        return 200, dict(highlights=_highlights()), None
     if path in ('/arena/live', '/arena/live.json') and method == 'GET':   # one fixed address for spectators: the match on now, else the latest one
         room = _live_room()
-        if path.endswith('.json'): return 200, dict(room=room), None
+        if path.endswith('.json'):
+            s2 = _load(room) if room else None
+            return 200, dict(room=room, status=(s2 or {}).get('status'), live=bool(s2 and s2['status'] == 'fighting')), None
         if not room: return 200, b'<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=10><body style="background:#111;color:#eee;font:18px system-ui;display:grid;place-items:center;height:90vh">No match yet. This page checks again every 10 seconds.</body>', 'text/html; charset=utf-8'
         page = _watch3d() or WATCH_PAGE
         return 200, page.replace('__ROOM__', room).replace("const LIVE = false;", "const LIVE = true;").encode(), 'text/html; charset=utf-8'
