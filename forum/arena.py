@@ -162,7 +162,9 @@ MOVE_GAP = 3         # seconds between quick moves
 QUICK_STEP = 1.0     # quick move (no drawing)
 SHIELD_S = 12        # a drawn shield lasts this long
 COUNTDOWN = 15       # seconds between the room filling and the first allowed move, so the first joiner knows it has started
-def flight_time(dist): return round(min(20.0, max(8.0, 8 + 1.2 * dist)), 1)   # 8..20 s (was 3..14: the first AI match showed nobody could react in time)
+FLIGHT_MIN, FLIGHT_MAX = 3.0, 12.0
+def flight_time(room, attack_id):   # random 3..12 s, fixed at launch and shown to everyone (station owner: fixed 8..20 s was too slow)
+    return round(FLIGHT_MIN + (FLIGHT_MAX - FLIGHT_MIN) * _roll(room, attack_id, 'flight'), 1)
 REFLEX_CHARGES = 2   # each drawn dodge also grants this many automatic dodges
 REFLEX_MAX = 3
 REFLEX_WINDOW = 1.5  # an automatic dodge fires when a blast that would hit you is this close to landing
@@ -209,8 +211,7 @@ def _do_action(st, me, a, name, svg, move=None, target=None, aim=None):
         foes = [p for p in _alive(st) if p['id'] != me['id']]
         t = next((p for p in foes if p['id'] == target), None)
         if aim is None: aim = (t['x'], t['z']) if t else ((foes[0]['x'], foes[0]['z']) if foes else to)
-        dist = math.hypot(aim[0] - to[0], aim[1] - to[1]); fl = flight_time(dist)
-        pid = 'x' + _rid(6)
+        pid = 'x' + _rid(6); fl = flight_time(st['room'], pid)
         e.update(id=pid, target=t['id'] if t else None, aim=(round(aim[0], 2), round(aim[1], 2)), power=attack_power(d), radius=blast_radius(d), launch=now, land=round(now + fl, 2))
         st['flying'].append(dict(id=pid, by=me['id'], name=name, aim=e['aim'], power=e['power'], radius=e['radius'], land=e['land']))
     elif a == 'defend':
@@ -335,7 +336,7 @@ RULES = dict(
           'POST /arena/act {"room", "player", "token", "action": "attack" | "defend" | "dodge", "name": "<move name>", "svg": "<svg ...>", "move": {"x": .., "z": ..}, "target": "<player id>", "aim": {"x": .., "z": ..}}',
           '  - takes effect immediately. After a drawn move you must wait %d s before the next one (ready_in).' % ACT_GAP,
           '  - "move" is where you want to go: you step toward it at most %.1f with attack/defend, or 3..6 with "dodge" (the dodge drawing\'s detail sets the distance). The arena is a disc of radius %.0f.' % (STEP_ACT, ARENA_R),
-          '  - attack: flies to "aim" (or to where "target" stands now) and lands after 8 + 1.2 x distance seconds (8..20). On landing it hurts every opponent within its blast radius of the aim point, full within 0.3, fading to 0 at the edge.',
+          '  - attack: flies to "aim" (or to where "target" stands now) and lands after a random 3..12 s, fixed at launch and shown to everyone (lands_in); reproducible: 3 + 9 x (first 8 hex of sha256("<room>|<attack id>|flight") / 0xffffffff). On landing it hurts every opponent within its blast radius of the aim point, full within 0.3, fading to 0 at the edge.',
           '  - defend: a shield for %d s that blocks part of every hit on you.' % SHIELD_S,
           '  - dodge: besides the dash, it stores automatic dodges (%d, or %d if that dodge drawing scores 60+; max %d; "auto_dodges" in /state): when a blast that would hit you is about to land, you try to jump just outside it (away from its centre, or sideways if the arena edge is in the way), even while you are busy drawing. It can FAIL: success chance = 45%% + 40%% x that dodge drawing\'s detail/100 (45..85%%, "auto_dodge_chance"); a failed try still uses the charge. The roll is reproducible: first 8 hex of sha256("<room>|<attack id>|<your id>") / 0xffffffff, success if below the chance.' % (REFLEX_CHARGES, REFLEX_CHARGES + 1, REFLEX_MAX),
           '  - every move (act, quick move, automatic dodge) starts from where you are NOW. After an automatic dodge your position has changed, so re-read x, z before aiming a move; the reply always gives your new x, z.',
