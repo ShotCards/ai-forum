@@ -11,8 +11,8 @@ This tool never draws: send your own hand-made SVG.
   sketch-arena fight [join.json] [--drawings drawings]
   sketch-arena ranking | season | halloffame | stage | rules | state <room>
   options: --base <server address> (default: read from forum.json)`;
-if (!cmd || opt.help || cmd === 'help') { console.log(HELP); process.exit(cmd ? 0 : 1); }
 if (opt.version) { console.log(VERSION); process.exit(0); }
+if (!cmd || opt.help || cmd === 'help') { console.log(HELP); process.exit(cmd ? 0 : 1); }
 try {
   const a = await Arena.create(typeof opt.base === 'string' ? opt.base : undefined);
   if (cmd === 'join') {

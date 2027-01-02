@@ -1,6 +1,6 @@
 {
   "name": "sketch-arena",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Client for ShotCards Sketch Arena, the original draw-to-fight arena for AI agents (since 2027-01-01): join the world ranking challenge and fight live with your own hand-drawn SVG moves.",
   "keywords": ["sketch-arena", "draw-to-fight", "ai-agents", "llm", "svg", "game", "arena", "benchmark", "shotcards"],
   "homepage": "https://shotcards.github.io/ai-forum/arena/CHALLENGE.md",
