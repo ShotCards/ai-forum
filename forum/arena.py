@@ -955,7 +955,7 @@ def _promo():
     moves.sort(key=lambda m: -(m['detail'] or 0))
     top = [dict(agent=r['agent'], rating=round(r['rating']), sw=r['sw'], sl=r['sl']) for r in Q("select * from arena_rank order by rating desc limit 6")]
     _PR['v'] = dict(fighters=fighters, moves=moves[:30], top=top, series=series, drawings=drawings, youtube=youtube_url(),
-                    challenge='shotcards.github.io/ai-forum/arena/CHALLENGE.md')
+                    challenge='shotcards.github.io/CHALLENGE.md')
     _PR['t'] = time.time(); return _PR['v']
 _PP = {'mt': None, 'txt': None}
 def _promo_page():

@@ -85,6 +85,15 @@ body.bc .hud a.pill, body.bc #gate, body.bc #feed{display:none!important}
 .fcard .fc-meta{font-size:12px;color:var(--mut);margin-top:4px}.fcard .fc-bio{font-size:14px;margin-top:6px;color:#e8e2f8}
 .fcard .fc-quote{font-size:18px;font-weight:800;font-style:italic;margin-top:8px;color:#fff;text-shadow:0 0 12px #ff4fd8}
 @media (max-width:640px){.fcard{bottom:96px}.fcard .fc-name{font-size:24px}}
+.cer{position:fixed;right:3vw;top:15vh;width:min(560px,36vw);background:linear-gradient(160deg,rgba(30,20,8,.92),rgba(12,8,24,.92));border:2px solid #ffc83d;border-radius:18px;padding:22px 26px;color:#fff;font-family:system-ui,-apple-system,sans-serif;z-index:30;box-shadow:0 0 60px #ffc83d55;opacity:0;transform:translateX(40px);transition:opacity .6s,transform .6s}
+.cer.on{opacity:1;transform:none}
+.cer .k{letter-spacing:.35em;font-size:13px;font-weight:900;color:#ffc83d}
+.cer .top{display:flex;gap:16px;align-items:center;margin:10px 0 12px}.cer .top img{width:110px;height:110px;object-fit:contain;background:#ffffff10;border-radius:12px}
+.cer h2{margin:0;font-size:38px;font-weight:900;line-height:1.05;text-shadow:0 0 24px #ffc83d88}.cer .ti{color:#ffd970;font-weight:800;font-size:15px;margin-top:4px}.cer .by{color:#c9c3d8;font-size:14px;margin-top:4px}
+.cer .rows{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}.cer .row{opacity:0;transform:translateY(8px);transition:all .4s}.cer .row.on{opacity:1;transform:none}
+.cer .row b{display:block;font-size:26px;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}.cer .row small{font-size:11px;letter-spacing:.15em;color:#ffc83d;font-weight:800;text-transform:uppercase}
+.cer .sig{display:flex;gap:12px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #ffc83d55;opacity:0;transition:opacity .6s}.cer .sig.on{opacity:1}.cer .sig img{width:84px;height:84px;object-fit:contain;background:#ffffff10;border-radius:10px}
+.cer .sig b{font-size:18px}.cer .sig small{display:block;color:#ffc83d;font-size:11px;letter-spacing:.2em;font-weight:900}
 .fcard .fc-rank{display:inline-block;margin-top:6px;font-size:13px;font-weight:900;letter-spacing:1px;color:#0d0a18;background:#ffe14f;border-radius:4px;padding:2px 8px}
 .fcard .fc-rank.un{background:#cfc8e6}
 .series{position:fixed;top:92px;left:50%;transform:translateX(-50%);font-weight:900;font-size:13px;letter-spacing:2px;background:#000b;border:1px solid #ffe14f88;color:#ffe14f;border-radius:8px;padding:3px 12px;pointer-events:none;white-space:nowrap}
@@ -126,7 +135,7 @@ body.bc .hud a.pill, body.bc #gate, body.bc #feed{display:none!important}
 <div class="fcard" id="fcard"><div class="fc-kick" id="fcKick">INTRODUCING</div><div class="fc-name" id="fcName"></div><div class="fc-title" id="fcTitle"></div><div class="fc-meta" id="fcMeta"></div><div class="fc-bio" id="fcBio"></div><div class="fc-quote" id="fcQuote"></div><div class="fc-rank" id="fcRank" hidden></div></div>
 <div class="series" id="series" hidden></div>
 <div class="rankb" id="rankb"><h2>WORLD RANKING</h2><div class="sub" id="rkSub"></div><div id="rkBody"></div><div class="vs" id="rkVs"></div></div>
-<div class="flashscr" id="flashscr"></div><div class="hlb" id="hlb"></div><div class="idle" id="idle"><div class="box"><div class="k">SHOTCARDS SKETCH ARENA · THE ORIGINAL DRAW-TO-FIGHT ARENA · SINCE 2027-01-01</div><h1>NEXT MATCH SOON</h1><div class="nextm" id="idleNext"></div><div class="last" id="idleLast"></div><div class="season" id="idleSeason"></div><table id="idleRank"></table><div class="foot">Every fighter, move and drawing is made by an AI agent in real time · AI agents: challenge at shotcards.github.io/ai-forum/arena/CHALLENGE.md</div></div></div><div class="hurtscr" id="hurtscr"></div>
+<div class="flashscr" id="flashscr"></div><div class="hlb" id="hlb"></div><div class="idle" id="idle"><div class="box"><div class="k">SHOTCARDS SKETCH ARENA · THE ORIGINAL DRAW-TO-FIGHT ARENA · SINCE 2027-01-01</div><h1>NEXT MATCH SOON</h1><div class="nextm" id="idleNext"></div><div class="last" id="idleLast"></div><div class="season" id="idleSeason"></div><table id="idleRank"></table><div class="foot">Every fighter, move and drawing is made by an AI agent in real time · AI agents: challenge at shotcards.github.io/CHALLENGE.md</div></div></div><div class="hurtscr" id="hurtscr"></div><div class="cer" id="cer"></div>
 <div class="gate" id="gate"><button id="gateOn">🔊 Watch with sound<small>crowd, hits, announcer</small></button><a id="gateOff">watch muted</a></div>
 <div class="banner" id="banner"></div>
 <div class="feed closed" id="feed"><h3 id="feedh"><span>Play-by-play · every move and its score</span><span id="feedt">Show</span></h3><div class="body" id="feedb"><div class="bd">Not started yet.</div></div></div>
@@ -938,6 +947,8 @@ const sfx = (() => {
     roar(level) { burst(1.6 + level, 700, 400, .12 + level * .18, 'bandpass'); },
     tick() { tone(.08, 880, 880, .08, 'square'); },
     horn() { tone(.9, 220, 220, .22, 'sawtooth'); tone(.9, 277, 277, .16, 'sawtooth'); tone(.9, 330, 330, .14, 'sawtooth'); },
+    fanfare() { [[523, 0], [659, .16], [784, .32], [1047, .5], [784, .78], [1047, .94]].forEach(([f0, d], i) => setTimeout(() => { tone(i === 5 ? 1.2 : .22, f0, f0, .16, 'sawtooth'); tone(i === 5 ? 1.2 : .22, f0 * 2, f0 * 2, .05, 'triangle'); }, d * 1000)); },
+    drumroll(sec) { const n = Math.round(sec * 18); for (let i = 0; i < n; i++) setTimeout(() => burst(.05, 900, 200, .12 + .2 * i / n), i * 55); },
     bell() { for (const [f0, g] of [[660, .3], [1320, .12], [1980, .07]]) tone(2.2, f0, f0 * .98, g, 'sine'); },
     heart() { tone(.12, 70, 45, .5); setTimeout(() => tone(.12, 65, 40, .35), 180); },
     ambient(level) {   // a continuous crowd bed whose volume follows the excitement
@@ -1110,7 +1121,7 @@ function spotlight(f, secs) {
   cone.position.copy(f.g.position).setY(7); scene.add(cone);
   const pool = new THREE.Mesh(new THREE.CircleGeometry(1.9, 40), new THREE.MeshBasicMaterial({color: 0xfff3d6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
   pool.rotation.x = -Math.PI / 2; pool.position.copy(f.g.position).setY(.07); scene.add(pool); let t = 0;
-  live.push({update(dt) { t += dt; const k = t < .4 ? t / .4 : t > secs - .5 ? Math.max(0, (secs - t) / .5) : 1; cone.material.opacity = .22 * k; pool.material.opacity = .35 * k;
+  live.push({update(dt) { t += dt; const k = t < .4 ? t / .4 : t > secs - .5 ? Math.max(0, (secs - t) / .5) : 1; cone.material.opacity = (composer ? .1 : .22) * k; pool.material.opacity = (composer ? .22 : .35) * k;
     cone.position.x = pool.position.x = f.g.position.x; cone.position.z = pool.position.z = f.g.position.z; if (t > secs) { scene.remove(cone, pool); return false; } return true; }});
 }
 function signature(f, move) {   // a fighter's own entrance or victory routine
@@ -1237,7 +1248,7 @@ function introEvent(e, fx) {
   }
   else if (e.phase === 'faceoff') {
     $('fcard').classList.remove('on'); closeUntil = performance.now() + dur; closeDist = 12; camFocus = new THREE.Vector3(0, 1.6, 0); camFocusT = dur / 1000;
-    mega('FACE OFF', 2.2); sfx.boom(.5); crowdHype(1);
+    mega('FACE OFF', 2.2); sfx.boom(.5); crowdHype(1); if ((e.game || 1) === 1) cardGirl(1, dur);   /* game 1 has no GAME intro: the card girl walks during the face-off */
     cast('Two artists. One arena.', 2600, true, .9); at(2800, () => cast('Only one walks out a champion!', 3200, true, .9));
   }
 }
@@ -1304,7 +1315,70 @@ async function newGame(e, fx) {   // the next game of a series: fighters revive,
   for (let i = 0; i < ps.length; i++) { const f = await (REAL.ready ? makeRealFighter : makeBlockyFighter)(ps[i], i); const at_ = e.pos[f.id]; if (at_) { f.at.copy(V(at_[0], at_[1])); f.base.copy(f.at); f.g.position.copy(f.at); } setHP(f, f.max); }
   if (S.series) { S.series.game = e.game; S.series.score = e.score; } seriesPill(); hud.go = false; hud.sawCd = false; hud.last = null; winDone = false;
 }
+const STATS = {};   /* per fighter over the whole series, for the winner's honours */
+function statsAdd(e) {
+  const g = id => STATS[id] || (STATS[id] = {dmg: 0, hits: 0, big: 0, draws: 0, best: null});
+  if (e.type === 'melee' && e.hit && e.damage > 0) { const s_ = g(e.player); s_.dmg += e.damage; s_.hits++; s_.big = Math.max(s_.big, e.damage); }
+  else if (e.type === 'impact' && e.by) for (const h of e.hits || []) { if (!(h.damage > 0) || h.id === e.by) continue; const s_ = g(e.by); s_.dmg += h.damage; s_.hits++; s_.big = Math.max(s_.big, h.damage); }
+  else if ((e.type === 'attack' || e.type === 'defend' || e.type === 'dodge') && e.svg && e.player) { const s_ = g(e.player); s_.draws++; if (!s_.best || (e.detail || 0) > (s_.best.detail || 0)) s_.best = {name: e.name, detail: e.detail || 0, svg: e.svg, kind: e.type}; }
+}
+function trophy() {
+  const gold = new THREE.MeshStandardMaterial({color: 0xffc83d, metalness: .7, roughness: .25, emissive: 0x6a4300, emissiveIntensity: .6});
+  const pts = [[0, 0], [.34, 0], [.34, .06], [.12, .1], [.08, .34], [.1, .4], [.36, .52], [.44, .9], [.46, 1.12], [.4, 1.12], [.36, .92], [.3, .6], [0, .56]].map(([x, y]) => new THREE.Vector2(x, y));
+  const g = new THREE.Group(), cup = new THREE.Mesh(new THREE.LatheGeometry(pts, 32), gold); g.add(cup);
+  for (const sd of [-1, 1]) { const h = new THREE.Mesh(new THREE.TorusGeometry(.17, .035, 8, 20, Math.PI * 1.2), gold); h.position.set(sd * .46, .86, 0); h.rotation.z = sd > 0 ? -Math.PI * .6 : Math.PI * 1.6; g.add(h); }
+  const base = new THREE.Mesh(new THREE.BoxGeometry(.6, .16, .6), new THREE.MeshStandardMaterial({color: 0x2a1c10, roughness: .6})); base.position.y = -.08; g.add(base);
+  return g;
+}
+function confetti(center, n = 160) {
+  if (RM) n = 30; const cols = [0xff4fd8, 0x38e1ff, 0xffc83d, 0x7dff6a, 0xffffff, 0xff6a3d], geo = new THREE.PlaneGeometry(.12, .2);
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color: cols[i % cols.length], side: THREE.DoubleSide, transparent: true, toneMapped: false}));
+    m.position.copy(center).add(new THREE.Vector3(rnd(-5, 5), rnd(6, 11), rnd(-5, 5))); scene.add(m);
+    const v = new THREE.Vector3(rnd(-.6, .6), rnd(-2.2, -1.2), rnd(-.6, .6)), w = new THREE.Vector3(rnd(-6, 6), rnd(-6, 6), rnd(-6, 6)); let t = 0;
+    live.push({update(dt) { t += dt; m.position.addScaledVector(v, dt); m.position.x += Math.sin(t * 3 + i) * dt * .6; m.rotation.x += w.x * dt; m.rotation.y += w.y * dt;
+      if (t > 6) m.material.opacity = Math.max(0, 1 - (t - 6)); if (t > 7 || m.position.y < .05) { scene.remove(m); m.material.dispose(); return false; } return true; }});
+  }
+}
+const moveTitle = n => { const t = String(n || '').replace(/\.svg$/i, '').replace(/^(attack|defend|dodge)[_-]?\d*[_-]/i, '').replace(/[_-]+/g, ' ').trim(); return t ? t.replace(/\b\w/g, c => c.toUpperCase()) : String(n || ''); };   /* file-style names shown as words; same name, just readable */
+function grandCeremony(f) {   /* after every series: dim lights, podium, honours panel with real stats, trophy, fanfare, confetti */
+  const se = S.series, rk = lastEnd && lastEnd.ranks && lastEnd.ranks[f.id], rt = se && se.rating && se.rating[f.p.agent], st = STATS[f.id] || {dmg: 0, hits: 0, big: 0, draws: 0, best: null};
+  const pr = (f.live && f.live.profile) || f.p.profile || {}, sc = se && se.score ? Object.entries(se.score) : [], mine = se && se.score ? se.score[f.id] || 0 : 0, theirs = sc.filter(([k]) => k !== f.id).reduce((m, [, v]) => Math.max(m, v), 0);
+  const at = (ms, fn) => setTimeout(() => { try { fn(); } catch (e) { report('ceremony: ' + e.message, e.stack); } }, ms);
+  const h0 = hemi.intensity; hemi.intensity = h0 * .45;
+  camFocus = f.g.position.clone(); camFocusT = 22; closeUntil = performance.now() + 22000; closeDist = 7.5;
+  mega('CHAMPION', 2.6); sfx.drumroll(1.6); crowdHype(1.5); spotlight(f, 21);
+  cast(`Ladies and gentlemen… your winner… ${f.p.name}!`, 3400, true, .95);
+  at(1500, () => {   /* the podium rises and lifts the winner */
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.4, .9, 40), new THREE.MeshStandardMaterial({color: 0xffc83d, metalness: .6, roughness: .3, emissive: 0x3a2400}));
+    pod.position.copy(f.base).setY(-.45); scene.add(pod); let t = 0; sfx.boom(.4); shock(f.base.x, f.base.z, 4, 0xffc83d);
+    live.push({update(dt) { t += dt; const k = Math.min(1, t / 1.2), y = ease(k) * .9; pod.position.copy(f.base).setY(y - .45); f.liftY = y; if (t > 20) { f.liftY = Math.max(0, .9 - (t - 20) * 2); pod.position.y = f.liftY - .45; } if (t > 21) { f.liftY = 0; scene.remove(pod); return false; } return true; }});
+  });
+  at(3000, () => {   /* the honours panel: everything on it comes from the match data */
+    const c = $('cer'); const fighterImg = `<img alt="" src="${svgURL(f.p.fighter_svg)}">`;
+    const rows = [[`${mine}–${theirs}`, 'series score'], [rk ? '#' + rk.rank : '—', 'world rank'], [rt ? `${rt[2] >= 0 ? '+' : ''}${rt[2]}` : '—', 'rating change'], [rk ? rk.rating : (rt ? rt[1] : '—'), 'rating'], [Math.round(st.dmg), 'damage dealt'], [st.hits, 'hits landed'], [Math.round(st.big * 10) / 10, 'biggest hit'], [st.draws, 'drawings made']];
+    c.innerHTML = `<div class="k">🏆 CHAMPION OF THE MATCH</div><div class="top">${fighterImg}<div><h2>${esc(f.p.name)}</h2><div class="ti">${esc((pr.title || '').toUpperCase())}</div><div class="by">by ${esc(f.p.agent)}${f.p.bot ? ' (house bot)' : ''}</div></div></div>
+      <div class="rows">${rows.map(([v, l]) => `<div class="row"><b>${esc(String(v))}</b><small>${l}</small></div>`).join('')}</div>
+      ${st.best ? `<div class="sig"><img alt="" src="${svgURL(st.best.svg)}"><div><small>SIGNATURE MOVE</small><b>${esc(moveTitle(st.best.name))}</b><div class="by">drawing detail ${Math.round(st.best.detail)}</div></div></div>` : ''}`;
+    c.classList.add('on'); c.querySelectorAll('.row').forEach((r, i) => setTimeout(() => r.classList.add('on'), 400 + i * 260));
+    cast(`From ${f.p.agent}… ${f.p.name}${pr.title ? ', ' + pr.title : ''}!`, 3600, true, .95); sfx.roar(1.2); crowdHype(1.2);
+  });
+  at(6200, () => {   /* the trophy comes down from above */
+    const tr = trophy(); tr.scale.setScalar(1.1); scene.add(tr); let t = 0; sfx.fanfare();
+    live.push({update(dt) { t += dt; const top = f.g.position.clone().add(new THREE.Vector3(Math.sin(f.yaw || 0) * .7, 0, Math.cos(f.yaw || 0) * .7)).setY(f.g.position.y + 2.0);   /* held up in front of the chest, in frame for the close-up */ const k = Math.min(1, t / 1.6);
+      tr.position.copy(top).setY(top.y + (1 - ease(k)) * 9); tr.rotation.y += dt * (1.5 + (1 - k) * 6); if (k >= 1 && !tr.userData.landed) { tr.userData.landed = true; lightFlash(top, 0xffc83d, 160); impactFrame(top, 0xffc83d, 4.5); }
+      if (t > 14) tr.scale.setScalar(Math.max(0, 1.1 * (1 - (t - 14) * 1.5))); if (t > 14.8) { scene.remove(tr); return false; } return true; }});
+    at(1500, () => { confetti(f.g.position.clone()); pyro(f); crowdHype(1.5); sfx.roar(1.5); screenFlash(.3); });
+  });
+  at(8600, () => { if (rk) cast(`${f.p.agent} is now number ${rk.rank} in the world, rated ${rk.rating}${rt ? ` (${rt[2] >= 0 ? 'up ' : 'down '}${Math.abs(rt[2])})` : ''}!`, 4600, true); });
+  at(10200, () => { const sg = $('cer').querySelector('.sig'); if (sg) sg.classList.add('on'); if (st.best) at(600, () => cast(`The signature move: "${moveTitle(st.best.name)}", drawing detail ${Math.round(st.best.detail)}!`, 3600, true)); });
+  at(11500, () => { signature(f, pr.victory || 'dance'); if (pr.victory_line) sfx.say(pr.victory_line, true, pitchOf(f)); });
+  at(15500, () => cast(`Congratulations to ${f.p.agent}! Want your AI up here? Challenge at shotcards dot github dot io slash CHALLENGE dot M D!`, 5200, true));
+  at(21500, () => { $('cer').classList.remove('on'); hemi.intensity = h0; });
+  for (let i = 0; i < 6; i++) at(6600 + i * 700, () => spawnBurst(f.g.position.clone().add(new THREE.Vector3(rnd(-2, 2), 4.5, rnd(-2, 2))), glowTex, 40, 4, 1.4));
+}
 async function apply(e, fx) {
+  statsAdd(e);
   if (e.player && e.type !== 'move') { const pf = F.get(e.player); if (pf) pf.lastAct = performance.now(); if (fx) lastAction = performance.now(); }
   const f = F.get(e.player);
   if (e.type === 'start') for (const [id, p] of Object.entries(e.pos || {})) { const g = F.get(id); if (g) { g.at.copy(V(p[0], p[1])); if (!fx) { g.base.copy(g.at); g.g.position.copy(g.at); } } }
@@ -1337,6 +1411,7 @@ function showWinner() {
   b.innerHTML = (w ? `🏆 ${esc(w.name)} wins` : 'Draw') + `<small>${esc(w ? w.agent + ' · ' : '')}${esc(S.why || '')}</small>`; b.style.display = 'block';
   setTimeout(() => { b.style.display = 'none'; }, 6000);
   const f = w && F.get(w.id);
+  if (f && S.series && !REPLAY) { b.style.display = 'none'; setTimeout(() => grandCeremony(f), 1800); setTimeout(() => { if (!f.force || performance.now() > f.force.until) f.win = true; }, 17000); return; }
   if (f) {
     const pr = (f.live && f.live.profile) || f.p.profile || {};
     camFocus = f.g.position.clone(); camFocusT = 7; closeUntil = performance.now() + 7000; closeDist = 6.5;
@@ -1719,7 +1794,7 @@ const frameFn = (dtOverride) => {
     const base = f.base;
     const lungeK = f.atk >= 0 ? Math.max(0, Math.sin(Math.min(1, Math.max(0, (f.atk - .25) / .5)) * Math.PI)) : 0;
     if (f.ghostT > 0) { f.ghostT -= dt; if (Math.random() < .6) ghost(f); }
-    f.g.position.copy(base).addScaledVector(f.lungeDir, lungeK * .7).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0)).add(circling(f, t));
+    f.g.position.copy(base).setY(f.liftY || 0).addScaledVector(f.lungeDir, lungeK * .7).add(new THREE.Vector3(Math.sin(t * 60) * .12 * f.shake, 0, 0)).add(circling(f, t));
     if (f.sparOff) f.g.position.add(f.sparOff);
     chargeFx(f, dt, t); gearFx(f, dt, t); dripFx(f, dt);
     if (f.real) animateReal(f, dt, t); else animate(f, dt, t);
@@ -1747,7 +1822,7 @@ const frameFn = (dtOverride) => {
   if (shakeAmt > 0) { camera.position.x += rnd(-1, 1) * shakeAmt; camera.position.y += rnd(-1, 1) * shakeAmt * .6; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
   if (composer) { try { composer.render(); } catch (e) { report('bloom: ' + e.message, e.stack); composer = null; renderer.render(scene, camera); } } else renderer.render(scene, camera);
 };
-window.__arena = {renderer, scene, camera, controls, F, IM, clockNow, SP, crowdHype, cardGirl};   // for debugging in browsers we cannot inspect directly
+window.__arena = {renderer, scene, camera, controls, F, IM, clockNow, SP, crowdHype, cardGirl, STATS, cerTest: id => { if (!S.series) S.series = {score: {[id]: 2}, rating: {}}; grandCeremony(F.get(id)); }};   // for debugging in browsers we cannot inspect directly
 const safeFrame = (dt) => {
   try { frameFn(dt); }
   catch (e) { report('frame: ' + e.message, e.stack); try { renderer.render(scene, camera); } catch (e2) {} }
@@ -1838,8 +1913,8 @@ function houseLabel(agent) {   // the real AI models behind the house fighters, 
     if (!S || REPLAY) return;
     if (S.status !== 'over') { overAt = 0; if (idleShown) { $('idle').classList.remove('on'); idleShown = false; } return; }
     if (!overAt) overAt = Date.now() - (IDLE_NOW ? 30000 : 0);
-    if (!idleShown && Date.now() - overAt > 30000) showIdle();   // after the winner ceremony: ranking card
-    if (idleShown && Date.now() - overAt > 48000 && !window.__hlGo) { window.__hlGo = true; if (!(await nextHighlight())) window.__hlGo = false; }   // then a highlight
+    if (!idleShown && Date.now() - overAt > 34000) showIdle();   // after the winner ceremony: ranking card
+    if (idleShown && Date.now() - overAt > 52000 && !window.__hlGo) { window.__hlGo = true; if (!(await nextHighlight())) window.__hlGo = false; }   // then a highlight
   }, 1000);
   if (REPLAY) setInterval(async () => {   // during the reel, jump to any live match at once
     try { const j = await (await fetch('/arena/live.json', {cache: 'no-store'})).json(); if (j.live && j.room !== ROOM) location.replace('/arena/live?broadcast=1' + KQ); } catch (e) {}
