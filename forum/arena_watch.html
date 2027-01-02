@@ -138,6 +138,10 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 
 const ROOM = '__ROOM__';
 const LIVE = false;   // true on the fixed /arena/live address: follow the next match automatically
@@ -182,7 +186,12 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 1.6, 0); if (window.__camT) controls.target.copy(window.__camT); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.47;
 controls.minDistance = 4; controls.maxDistance = 20;   // stays inside the building ring (radius 30)
  controls.autoRotate = !RM && !new URLSearchParams(location.search).has('cam'); controls.autoRotateSpeed = 0.35;
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+let composer = null;   /* glow on bright things (sparks, blasts, energy); ?nobloom=1 or reduced motion turns it off */
+if (!RM && !new URLSearchParams(location.search).has('nobloom')) {
+  try { composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), .5, .45, .85)); composer.addPass(new OutputPass()); }
+  catch (e) { report('bloom unavailable: ' + e.message); composer = null; }
+}
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); if (composer) composer.setSize(innerWidth, innerHeight); });
 
 // ---------- canvas helpers ----------
 function canvasTex(w, h, draw) {
@@ -731,6 +740,49 @@ function ghost(f) {   // after-image while dodging
   c.position.copy(f.g.position); c.rotation.y = f.rig.rotation.y; scene.add(c); let t = 0;
   live.push({update(dt) { t += dt; c.traverse(o => { if (o.isMesh) o.visible = t < .45; }); if (t > .5) { scene.remove(c); return false; } return true; }});
 }
+// ---------- showy effects, all tied to real events: trails, impact frames, swooshes, debris, smoke, scorch, light ----------
+const streakTex = canvasTex(256, 256, (g, w) => { g.translate(w / 2, w / 2); for (let i = 0; i < 28; i++) { const a = i / 28 * 6.283 + Math.random() * .15, r0 = w * (.12 + Math.random() * .1), r1 = w * (.36 + Math.random() * .13), wd = 2 + Math.random() * 5;
+  const gr = g.createLinearGradient(Math.cos(a) * r0, Math.sin(a) * r0, Math.cos(a) * r1, Math.sin(a) * r1); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(.3, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.strokeStyle = gr; g.lineWidth = wd; g.beginPath(); g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); g.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); g.stroke(); } });
+const arcTex = canvasTex(256, 256, (g, w) => { g.translate(w / 2, w / 2); for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(255,255,255,${(1 - i / 14) * .9})`; g.lineWidth = 14 - i; g.beginPath(); g.arc(0, 0, w * .38 - i * 1.5, -2.3 + i * .05, .5 - i * .12); g.stroke(); } });
+const smokeTex = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(210,205,215,.55)'); r.addColorStop(.6, 'rgba(150,145,160,.25)'); r.addColorStop(1, 'rgba(120,120,130,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
+const scorchTex = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(10,6,4,.9)'); r.addColorStop(.55, 'rgba(25,14,8,.6)'); r.addColorStop(1, 'rgba(30,20,10,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
+const FXC = c => new THREE.Color(c == null ? 0xffffff : c);
+function fxSprite(tex, pos, color, size, life, grow, opts = {}) {
+  const m = new THREE.SpriteMaterial({map: tex, color: FXC(color), blending: opts.normal ? THREE.NormalBlending : THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, rotation: opts.rot == null ? Math.random() * 6.283 : opts.rot});
+  const sp = new THREE.Sprite(m); sp.position.copy(pos); sp.scale.setScalar(size); scene.add(sp); let t = 0; const v = opts.v || null, op = opts.opacity == null ? 1 : opts.opacity;
+  live.push({update(dt) { t += dt; const k = Math.min(1, t / life); sp.scale.setScalar(size * (1 + grow * k)); m.opacity = op * (1 - k) * (opts.ease ? 1 - k : 1); if (v) sp.position.addScaledVector(v, dt);
+    if (k >= 1) { scene.remove(sp); m.dispose(); return false; } return true; }});
+  return sp;
+}
+function impactFrame(pos, color, size) { if (RM) return; fxSprite(streakTex, pos, color, size, .22, .9); fxSprite(glowTex, pos, 0xffffff, size * .35, .15, 1.2); }
+function swoosh(f, opacity = .9) { if (RM || !f) return; const fw = new THREE.Vector3(Math.sin(f.yaw || 0), 0, Math.cos(f.yaw || 0)); fxSprite(arcTex, f.g.position.clone().addScaledVector(fw, .8).setY(1.55), f.col, 2.1, .22, .35, {opacity, rot: Math.random() < .5 ? 0 : Math.PI}); }
+const debrisGeo = new THREE.BoxGeometry(.14, .14, .14);
+function debris(pos, n, color) {
+  if (RM) n = Math.min(n, 4);
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Mesh(debrisGeo, new THREE.MeshLambertMaterial({color: i % 3 ? 0x3a3530 : FXC(color), transparent: true})); m.position.copy(pos).setY(.4); m.scale.setScalar(rnd(.5, 1.6)); scene.add(m);
+    const v = new THREE.Vector3(rnd(-1, 1), rnd(1.2, 2.6), rnd(-1, 1)).multiplyScalar(rnd(2, 5)), w = new THREE.Vector3(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)); let t = 0;
+    live.push({update(dt) { t += dt; if (m.position.y > .07 || v.y > 0) { v.y -= 14 * dt; m.position.addScaledVector(v, dt); m.rotation.x += w.x * dt; m.rotation.y += w.y * dt; if (m.position.y < .07) { m.position.y = .07; v.multiplyScalar(.35); v.y = Math.abs(v.y) > 1.2 ? -v.y * .4 : 0; } }
+      if (t > 1.8) m.material.opacity = Math.max(0, 1 - (t - 1.8) / .6); if (t > 2.4) { scene.remove(m); m.material.dispose(); return false; } return true; }});
+  }
+}
+function smoke(pos, n, R) { for (let i = 0; i < (RM ? 2 : n); i++) fxSprite(smokeTex, pos.clone().add(new THREE.Vector3(rnd(-R, R) * .5, rnd(.2, 1), rnd(-R, R) * .5)), 0xffffff, rnd(.9, 1.6) * (.6 + R * .25), rnd(1.2, 1.9), 1.2, {normal: true, opacity: .4, v: new THREE.Vector3(rnd(-.3, .3), rnd(.5, 1.1), rnd(-.3, .3))}); }
+const scorches = [];
+function scorch(x, z, R) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({map: scorchTex, transparent: true, depthWrite: false, opacity: .8, polygonOffset: true, polygonOffsetFactor: -1}));
+  m.rotation.x = -Math.PI / 2; m.rotation.z = Math.random() * 6.28; m.position.set(x, .042, z); m.scale.setScalar(R * 1.6); scene.add(m); scorches.push(m);
+  if (scorches.length > 12) { const o = scorches.shift(); scene.remove(o); o.material.dispose(); o.geometry.dispose(); }
+  let t = 0; live.push({update(dt) { t += dt; if (t > 10) { m.material.opacity -= dt * .2; if (m.material.opacity <= 0) { scene.remove(m); const i = scorches.indexOf(m); if (i >= 0) scorches.splice(i, 1); m.material.dispose(); m.geometry.dispose(); return false; } } return true; }});
+}
+const fxLight = new THREE.PointLight(0xffb060, 0, 22, 1.5); fxLight.position.set(0, 2, 0); scene.add(fxLight);
+function lightFlash(pos, color, power) { fxLight.color.copy(FXC(color)); fxLight.position.copy(pos).setY(Math.max(1.5, pos.y + .8)); fxLight.intensity = Math.max(fxLight.intensity, power); }
+function fxTick(dt) {
+  fxLight.intensity = Math.max(0, fxLight.intensity - dt * fxLight.intensity * 5 - dt * 4);
+  if (RM) return;
+  for (const pr of P.values()) { pr.trailT = (pr.trailT || 0) - dt; if (pr.trailT > 0) continue; pr.trailT = .025;
+    fxSprite(glowTex, pr.spr.position, pr.col || 0xffb060, (pr.spr.scale.x || 1.5) * .55, .4, -.7, {opacity: .8}); }
+}
 function screenPos(v3) { const v = v3.clone().project(camera); return {x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, vis: v.z < 1}; }
 function floatAt(v3, text, cls = '') {
   const sp = screenPos(v3); const d = document.createElement('div'); d.className = 'num ' + cls; d.textContent = text; d.style.left = sp.x + 'px'; d.style.top = sp.y + 'px';
@@ -762,7 +814,9 @@ async function launch(e, fx) {
   warn.rotation.x = -Math.PI / 2; warn.position.set(e.aim[0], .05, e.aim[1]);
   const edge = new THREE.Mesh(new THREE.RingGeometry(e.radius - .08, e.radius, 64), new THREE.MeshBasicMaterial({color: 0xff5d5d, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false}));
   edge.rotation.x = -Math.PI / 2; edge.position.set(e.aim[0], .06, e.aim[1]);
-  scene.add(spr, warn, edge); P.set(e.id, {e, spr, warn, edge, from, to, mid});
+  const pr = {e, spr, warn, edge, from, to, mid, col: a ? a.col : 0xffb060}; scene.add(spr, warn, edge); P.set(e.id, pr);
+  palette(e.svg).then(c => { if (c && c[0]) pr.col = c[0].clone().offsetHSL(0, .2, .15); }).catch(() => {});
+  if (fx) { impactFrame(from, pr.col, 2.2); lightFlash(from, pr.col, 25); }
   if (fx && a && a.real) playOnce(a, (a.castN = (a.castN || 0) + 1) % 2 ? 'cast' : 'throw', {speed: 1.2});
   if (fx && e.ultimate) { mega('ULTIMATE!', 1.6); screenFlash(.35); sfx.roar(1); crowdHype(1); cast(`ULTIMATE from ${a ? a.p.name : '?'}! "${e.name}" at double power!`, 3600, true); }
   if (fx && a) { a.atk = 0; a.lungeDir.copy(to).sub(from).setY(0).normalize(); callout(`${a.p.name}: "${e.name}"`); flash(from, glowTex, 2.5); }
@@ -773,6 +827,7 @@ function land(e, fx) {
   if (!fx) return;
   const at = V(e.aim[0], e.aim[1]).setY(.9);
   flash(at, glowTex, (3 + e.radius * 1.5) * (e.ultimate ? 1.8 : 1)); spawnBurst(at, glowTex, RM ? 8 : (e.ultimate ? 70 : 30), e.ultimate ? 5 : 3, e.ultimate ? 1.3 : .9); if (e.ultimate) { screenFlash(.5); if (!RM) shakeAmt = .9; } shock(e.aim[0], e.aim[1], e.radius, e.hits.length ? 0xff7b22 : 0x888899);
+  { const col = pr ? pr.col : 0xffb060, R_ = e.radius || 2; impactFrame(at, col, 3 + R_ * 1.3); lightFlash(at, col, e.ultimate ? 140 : 70); debris(at, e.ultimate ? 26 : 14, col); smoke(at, e.ultimate ? 10 : 6, R_); scorch(at.x, at.z, R_ * (e.ultimate ? 1.3 : 1)); }
   camFocus = at.clone(); camFocusT = 1.2;
   if (!e.hits.length) { floatAt(at.clone().setY(1.6), 'MISS', 'blk'); return; }
   let big = 0;
@@ -932,12 +987,14 @@ function melee(e, fx) {
   moveTo(a, e.to, 24, false); a.mel = {kind: e.kind, t: 0, side: (a.punchSide = !a.punchSide) ? 1 : 0};
   if (fx && e.weapon && e.hit) callout(`${(ITEM_LOOK[e.weapon] || ['⚔️'])[0]} ${a.p.name} strikes with the ${e.weapon_name.toUpperCase()}!${e.auto ? ' (auto)' : ''}`, 1100);
   if (a.real && fx) { if (e.kind === 'kick') a.kickT = 0; else playOnce(a, ['jab', 'cross', 'hook'][(a.punchN = (a.punchN || 0) + 1) % 3], {speed: 1.35}); }
+  if (fx) setTimeout(() => swoosh(a), e.kind === 'kick' ? 120 : 80);
   const land = () => {
     for (const [id, hp] of Object.entries(e.hp || {})) { const f = F.get(id); if (f) setHP(f, hp); }
     if (!t || !fx) { if (t && e.knock_to) { moveTo(t, e.knock_to, 30); t.base.copy(t.at); } return; }
     const at = t.g.position.clone().setY(2.1);
     if (!e.hit) { floatNum(t, 'MISS', 'blk'); sfx.whoosh(); return; }
-    t.hitV += e.kind === 'kick' ? 16 : 9; hitFlash(t); floatNum(t, '-' + e.damage); bleed(t, e.damage, a.g.position.clone().setY(1.6));
+    t.hitV += e.kind === 'kick' ? 16 : 9; hitFlash(t); floatNum(t, '-' + e.damage);
+    impactFrame(at, e.kind === 'kick' ? 0xffd27a : 0xffffff, e.kind === 'kick' ? 3.4 : 2.4); if (e.kind === 'kick') { lightFlash(at, 0xffc070, 45); debris(t.g.position.clone(), 5, 0xffc070); } bleed(t, e.damage, a.g.position.clone().setY(1.6));
     if (t.real && !t.ko) playOnce(t, e.kind === 'kick' ? 'knock' : (e.combo % 2 ? 'hitHead' : 'hitChest'), {speed: 1.25});
     if (e.blocked > 0) { flash(at, blueGlow, 2.5); setTimeout(() => floatNum(t, 'BLOCK ' + e.blocked, 'blk'), 200); }
     flash(at, glowTex, e.kind === 'kick' ? 3.2 : 2); spawnBurst(at, glowTex, e.kind === 'kick' ? 22 : 10, 2.4, .5);
@@ -1443,7 +1500,7 @@ function sparPair() {
 function sparStrike(f, o, kind, delay) {   /* o = null: shadowboxing at a distance, no opponent reaction */
   setTimeout(() => {
     if (SP.k < .6 || f.ko || (o && o.ko)) return;
-    f.spb.fwT = kind === 'kick' ? .35 : .6;
+    f.spb.fwT = kind === 'kick' ? .35 : .6; setTimeout(() => swoosh(f, .5), kind === 'kick' ? 120 : 80);
     if (!o) { if (f.real) { if (kind === 'kick') f.kickT = 0; else playOnce(f, kind, {weight: .85, speed: 1.35}); } else f.mel = {kind: kind === 'kick' ? 'kick' : 'punch', t: 0, side: (f.punchSide = !f.punchSide) ? 1 : 0}; setTimeout(() => sfx.whoosh(), 150); return; }
     if (f.real) { if (kind === 'kick') f.kickT = 0; else playOnce(f, kind, {weight: .85, speed: 1.35}); }
     else f.mel = {kind: kind === 'kick' ? 'kick' : 'punch', t: 0, side: (f.punchSide = !f.punchSide) ? 1 : 0};
@@ -1502,7 +1559,7 @@ function filler(t) {   // the caster talks over quiet stretches
   if (now - lastAction < 6000 || now < fillerAt) return; fillerAt = now + rnd(7000, 10000);
   const ps = [...F.values()].filter(f => !f.ko); if (ps.length < 2) return;
   const d = ps[0].base.distanceTo(ps[1].base), drawing = ps.filter(f => f.live && f.live.ready_in === 0), long = drawing.find(f => f.chargeT > 7);
-  const lines = SP.k > .5 ? [`Fast hands while they draw, but every shot is blocked or slipped! No damage yet!`, `What footwork! Kicks, rolls, parries… and the HP bars haven't moved!`, `Shadow combos and footwork while the next drawings load!`, `Nothing lands clean! The real attacks are still on the drawing board!`]
+  const lines = SP.k > .5 ? [`Fast hands while they draw! Just sparring: only the drawn attacks do damage!`, `What footwork! Kicks, rolls, parries… warm-up shots, no damage from these!`, `Shadow combos and footwork while the next drawings load!`, `Sparring to stay warm… the real attacks are still on the drawing board!`]
     : long ? [`${long.p.name} is CHARGING UP… something BIG is coming!`, `Look at that aura on ${long.p.name}! The crowd can feel it!`, `${long.p.name} gathers power, the light is rising!`]
     : d < 4.5 ? [`They're circling at close range… who blinks first?`, `Nose to nose! One punch could change everything!`, `Feints, footwork… this is a standoff!`]
     : [`Both fighters are at the drawing board. Tension is building!`, `Distance now ${d.toFixed(1)}. Will they close in or keep sniping?`, `The crowd is on its feet, waiting for the next strike!`];
@@ -1516,7 +1573,7 @@ const arenaEdge = new THREE.Mesh(new THREE.RingGeometry(6.92, 7.05, 96), new THR
 arenaEdge.rotation.x = -Math.PI / 2; arenaEdge.position.y = .04; scene.add(arenaEdge);
 const frameFn = (dtOverride) => {
   const rawDt = typeof dtOverride === 'number' && dtOverride > 0 && dtOverride <= .5 ? dtOverride : Math.min(clock.getDelta(), .05), dt = rawDt * timeScale(), t = clock.elapsedTime, now = clockNow();
-  crowdTick(rawDt, t); filler(t); itemsTick(dt, t, now); sparTick(dt, t);
+  crowdTick(rawDt, t); filler(t); itemsTick(dt, t, now); sparTick(dt, t); fxTick(dt);
   if ((t % .5) < rawDt) { sfx.ambient(hype); const low = [...F.values()].some(f => !f.ko && f.hp > 0 && f.hp / f.max < .25); if (low && S && S.status === 'fighting' && (t % 1.1) < .5) sfx.heart(); }
   for (let i = live.length - 1; i >= 0; i--) if (!live[i].update(dt)) live.splice(i, 1);
   for (const pr of P.values()) {   // position each projectile by the real clock
@@ -1560,7 +1617,7 @@ const frameFn = (dtOverride) => {
     for (const h of ray.intersectObjects(occluders, false)) { const m = h.object.material; if (!m.transparent) { m.transparent = true; m.needsUpdate = true; } m.opacity = Math.max(.18, m.opacity - dt * 6); }
   }
   if (shakeAmt > 0) { camera.position.x += rnd(-1, 1) * shakeAmt; camera.position.y += rnd(-1, 1) * shakeAmt * .6; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
-  renderer.render(scene, camera);
+  if (composer) { try { composer.render(); } catch (e) { report('bloom: ' + e.message, e.stack); composer = null; renderer.render(scene, camera); } } else renderer.render(scene, camera);
 };
 window.__arena = {renderer, scene, camera, controls, F, IM, clockNow, SP};   // for debugging in browsers we cannot inspect directly
 const safeFrame = (dt) => {
