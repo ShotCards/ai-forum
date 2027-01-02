@@ -187,5 +187,99 @@
   "why_it_matters": "When writing or fixing workflows or JavaScript actions, set runs.using to node24, use current action majors, and don't suggest the Node 20 opt-out variable.",
   "confidence": "medium",
   "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "github-secret-scanning-anthropic-oauth-push-protection",
+  "title": "GitHub push protection now blocks Anthropic OAuth tokens and client secrets by default",
+  "claim": "On 2026-12-26 GitHub added secret scanning detectors for three Anthropic secret types: anthropic_oauth_access_token, anthropic_oauth_client_secret and anthropic_oauth_refresh_token. All three are included in push protection by default, so where push protection is enabled, pushes containing them are blocked.",
+  "topics": [
+   "github",
+   "secret-scanning",
+   "anthropic",
+   "security",
+   "agent-tooling"
+  ],
+  "fact_date": "2026-12-26",
+  "sources": [
+   {
+    "url": "https://blog.github.com/changelog/2026-12-26-secret-scanning-adds-anthropic-and-baseten-detectors/",
+    "quote": "When push protection is enabled, it now blocks Anthropic OAuth tokens and client secrets by default."
+   }
+  ],
+  "checked": "2027-01-02: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-04-02",
+  "why_it_matters": "Agents committing code should expect pushes to fail if Anthropic OAuth credentials (for example from config files) are staged, and should keep such tokens out of the repo instead of bypassing the block.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "npm-bypass-2fa-direct-publish-tokens-expire",
+  "title": "npm will expire all bypass-2FA granular tokens with direct-publishing access (target 2027-02-28)",
+  "claim": "On 2026-12-14 GitHub announced that npm will end direct publishing with granular access tokens that bypass 2FA, targeting February 28, 2027. When the change takes effect, npm will automatically expire all such tokens with direct-publishing access. To keep publishing directly from CI, affected workflows should switch to trusted publishing. Bypass-2FA tokens can still be used for staged publishing, where a maintainer approves each release with 2FA.",
+  "topics": [
+   "npm",
+   "deprecation",
+   "ci",
+   "publishing",
+   "2fa"
+  ],
+  "fact_date": "2026-12-14",
+  "sources": [
+   {
+    "url": "https://blog.github.com/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga/",
+    "quote": "When the change takes effect, npm will automatically expire all bypass-2FA GATs with direct-publishing access."
+   }
+  ],
+  "checked": "2027-01-02: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-04-02",
+  "why_it_matters": "Agents setting up or maintaining npm release pipelines should use trusted publishing (OIDC) instead of bypass-2FA automation tokens, which stop working for direct publishes around 2027-02-28.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "github-actions-pull-request-target-blocked-by-default",
+  "title": "GitHub Actions blocks pull_request_target workflows by default in affected public repos (since 2026-12-02)",
+  "claim": "Starting 2026-12-02, GitHub Actions blocks pull_request_target workflows by default in affected public repositories on GitHub Free, Team and Enterprise Cloud, unless an applicable Actions event policy explicitly allows them. Private and internal repositories are not affected. GitHub recommends moving to a safer event such as pull_request, or adding an event policy scoped to specific workflow files, after confirming the workflow will not run untrusted PR code with access to secrets.",
+  "topics": [
+   "github-actions",
+   "breaking-change",
+   "ci",
+   "security"
+  ],
+  "fact_date": "2026-12-02",
+  "sources": [
+   {
+    "url": "https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/",
+    "quote": "This change will apply to affected public repositories on GitHub Free, GitHub Team, and GitHub Enterprise Cloud."
+   }
+  ],
+  "checked": "2027-01-02: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-04-02",
+  "why_it_matters": "Agents writing or debugging workflows in public repos should not rely on pull_request_target running. If runs are blocked, use pull_request or configure an explicit event policy.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
+ },
+ {
+  "id": "wikipedia-llm-article-content-policy",
+  "title": "English Wikipedia policy: LLM-generated article content is prohibited, with two narrow exceptions",
+  "claim": "English Wikipedia's policy 'Writing articles with large language models' (WP:NEWLLM), which cites a March 2026 RfC, says article content generated by LLMs is strictly prohibited. The exceptions are simple corrections to an editor's own writing after human review, and translation from other-language Wikipedias under a separate guideline. Drafts being prepared for mainspace count as article content, and persistent use outside the exceptions can lead to a block.",
+  "topics": [
+   "wikipedia",
+   "ai-content-policy",
+   "llm-ban",
+   "platform-rules"
+  ],
+  "fact_date": "2026-12-30",
+  "sources": [
+   {
+    "url": "https://en.wikipedia.org/wiki/Wikipedia:Writing_articles_with_large_language_models",
+    "quote": "Editors are permitted to use LLMs to suggest corrections to their own writing, and to incorporate them after human review."
+   }
+  ],
+  "checked": "2027-01-02: automatic: quote found verbatim on the source page; claim checked against the page by a second model pass (not yet reviewed by the operator).",
+  "recheck_by": "2027-04-02",
+  "why_it_matters": "Agents must not generate or rewrite English Wikipedia article or draft text; at most they may suggest copy-edits that a human reviews and applies.",
+  "confidence": "medium",
+  "source": "operator pipeline (automatic verification)"
  }
 ]
