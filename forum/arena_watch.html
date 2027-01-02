@@ -651,6 +651,17 @@ function animateReal(f, dt, t) {
     else { const w = f.kickT < .35 ? ease(f.kickT / .35) : 1 - ease((f.kickT - .35) / .65);
       _ax.set(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), f.yaw); bendWorld(f.bones.thighR, _ax, -1.45 * w); bendWorld(f.bones.calfR, _ax, .35 * w); bendWorld(f.bones.spine, _ax, .28 * w); }
   }
+  {   /* drawing in the air while charging: both arms reach forward and trace big circles, the glowing hands leave light trails */
+    const osOn = f.os && performance.now() < f.os.until, want = f.charging && !f.ko && !osOn && f.run < 1.2 && SP.k < .3 ? 1 : 0;
+    f.drawK = (f.drawK || 0) + (want - (f.drawK || 0)) * Math.min(1, dt * 4);
+    if (f.drawK > .02) {
+      if (!f.armB) f.armB = ['upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r'].map(n => f.model.getObjectByName(n));
+      const fw = new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw)), sd = new THREE.Vector3(fw.z, 0, -fw.x), ph = t * 3.2 + f.id.length, K = f.drawK;
+      const DA = window.__drawArm || [[.8, .8], [2.0, .2]]; f.armB.slice(0, 2).forEach((b, i) => { const [pt, lt] = DA[i], si = i ? -1 : 1, m = i ? 1 : -1; bendWorld(b, sd, K * si * (pt + .4 * Math.sin(ph))); bendWorld(b, fw, K * m * (lt + .35 * Math.cos(ph))); });   /* the two upper arms are mirrored: opposite signs move both forward */
+      f.armB.slice(2).forEach(b => bendWorld(b, sd, K * -.25));
+      if (!RM && f.hands && Math.random() < .8) for (const h of f.hands) if (h) { const p = new THREE.Vector3(); h.getWorldPosition(p); fxSprite(glowTex, p, f.col, .28 * K, .55, -.6, {opacity: .85}); }
+    }
+  }
   if (f.ko && !f.koDone) { f.koDone = true; playOnce(f, 'death', {fade: .15}); f.os.until = Infinity; }
 }
 
@@ -1341,12 +1352,13 @@ function confetti(center, n = 160) {
   }
 }
 const moveTitle = n => { const t = String(n || '').replace(/\.svg$/i, '').replace(/^(attack|defend|dodge)[_-]?\d*[_-]/i, '').replace(/[_-]+/g, ' ').trim(); return t ? t.replace(/\b\w/g, c => c.toUpperCase()) : String(n || ''); };   /* file-style names shown as words; same name, just readable */
+let cerCam = null;
 function grandCeremony(f) {   /* after every series: dim lights, podium, honours panel with real stats, trophy, fanfare, confetti */
   const se = S.series, rk = lastEnd && lastEnd.ranks && lastEnd.ranks[f.id], rt = se && se.rating && se.rating[f.p.agent], st = STATS[f.id] || {dmg: 0, hits: 0, big: 0, draws: 0, best: null};
   const pr = (f.live && f.live.profile) || f.p.profile || {}, sc = se && se.score ? Object.entries(se.score) : [], mine = se && se.score ? se.score[f.id] || 0 : 0, theirs = sc.filter(([k]) => k !== f.id).reduce((m, [, v]) => Math.max(m, v), 0);
   const at = (ms, fn) => setTimeout(() => { try { fn(); } catch (e) { report('ceremony: ' + e.message, e.stack); } }, ms);
   const h0 = hemi.intensity; hemi.intensity = h0 * .45;
-  camFocus = f.g.position.clone(); camFocusT = 22; closeUntil = performance.now() + 22000; closeDist = 7.5;
+  cerCam = {f, until: performance.now() + 21800, auto: cerCam ? cerCam.auto : controls.autoRotate};
   mega('CHAMPION', 2.6); sfx.drumroll(1.6); crowdHype(1.5); spotlight(f, 21);
   cast(`Ladies and gentlemen… your winner… ${f.p.name}!`, 3400, true, .95);
   at(1500, () => {   /* the podium rises and lifts the winner */
@@ -1365,7 +1377,7 @@ function grandCeremony(f) {   /* after every series: dim lights, podium, honours
   });
   at(6200, () => {   /* the trophy comes down from above */
     const tr = trophy(); tr.scale.setScalar(1.1); scene.add(tr); let t = 0; sfx.fanfare();
-    live.push({update(dt) { t += dt; const top = f.g.position.clone().add(new THREE.Vector3(Math.sin(f.yaw || 0) * .7, 0, Math.cos(f.yaw || 0) * .7)).setY(f.g.position.y + 2.0);   /* held up in front of the chest, in frame for the close-up */ const k = Math.min(1, t / 1.6);
+    live.push({update(dt) { t += dt; const fy_ = f.yaw || 0, top = f.g.position.clone().add(new THREE.Vector3(Math.sin(fy_) * .35 + Math.cos(fy_) * -.95, 0, Math.cos(fy_) * .35 - Math.sin(fy_) * -.95)).setY(f.g.position.y + 2.45);   /* raised beside the head on the winner's right, so the face stays visible from the front camera */ const k = Math.min(1, t / 1.6);
       tr.position.copy(top).setY(top.y + (1 - ease(k)) * 9); tr.rotation.y += dt * (1.5 + (1 - k) * 6); if (k >= 1 && !tr.userData.landed) { tr.userData.landed = true; lightFlash(top, 0xffc83d, 160); impactFrame(top, 0xffc83d, 4.5); }
       if (t > 14) tr.scale.setScalar(Math.max(0, 1.1 * (1 - (t - 14) * 1.5))); if (t > 14.8) { scene.remove(tr); return false; } return true; }});
     at(1500, () => { confetti(f.g.position.clone()); pyro(f); crowdHype(1.5); sfx.roar(1.5); screenFlash(.3); });
@@ -1648,7 +1660,7 @@ function chargeFx(f, dt, t) {   // while an AI is drawing its next move it visib
     if (f.real) f.hands = [f.model.getObjectByName('hand_l'), f.model.getObjectByName('hand_r')];
   }
   { const u = f.mats && f.mats.body && f.mats.body.userData.u;   /* rim light in the fighter's colour; red and flickering below 25% HP */
-    if (u && u.uRim) { u.uRim.value.setHex(f.col); u.uRimK.value = f.ko ? 0 : .5 + (f.charging ? .4 : 0); const rage = !f.ko && f.max && f.hp > 0 && f.hp / f.max < .25 ? 1 : 0; u.uRage.value += (rage - u.uRage.value) * Math.min(1, dt * 3); u.uTime.value = t;
+    if (u && u.uRim) { u.uRim.value.setHex(f.col); u.uRimK.value = f.ko ? 0 : .5 + (f.charging ? .4 : 0); const rage = !f.ko && S && S.status === 'fighting' && f.max && f.hp > 0 && f.hp / f.max < .25 ? 1 : 0; u.uRage.value += (rage - u.uRage.value) * Math.min(1, dt * 3); u.uTime.value = t;
       if (rage && !RM && Math.random() < dt * 22) fxSprite(glowTex, f.g.position.clone().add(new THREE.Vector3(rnd(-.5, .5), rnd(.2, 1.9), rnd(-.5, .5))), 0xff1a0a, rnd(.4, .8), rnd(.6, 1.1), -.5, {v: new THREE.Vector3(rnd(-.2, .2), rnd(1.2, 2.4), rnd(-.2, .2)), opacity: 1}); } }
   const moving = f.run > 1.2 || (f.os && performance.now() < f.os.until && f.os.key !== 'charge');
   f.chargeT = drawing ? Math.min(12, f.chargeT + dt) : 0;
@@ -1664,7 +1676,7 @@ function chargeFx(f, dt, t) {   // while an AI is drawing its next move it visib
   const pulse = .5 + .5 * Math.sin(t * (5 + 6 * k));
   f.aura.material.opacity += ((on ? .25 + .45 * k * pulse : 0) - f.aura.material.opacity) * Math.min(1, dt * 8);
   f.aura.scale.setScalar(.8 + .6 * k + .15 * pulse); f.aura.rotation.z += dt * 2;
-  f.pillar.material.opacity += ((on && k > .45 ? (k - .45) * .35 * (.7 + .3 * pulse) : 0) - f.pillar.material.opacity) * Math.min(1, dt * 6);
+  f.pillar.visible = false;   /* owner 2027-01-02: no light pillar while charging (too many pillars on the field) */
   f.pillar.scale.set(.6 + .4 * k, 1, .6 + .4 * k); f.pillar.rotation.y += dt;
   // glowing hands: at the real hand bones, or in front of the chest for blocky figures
   f.handGlow.forEach((sp, i) => {
@@ -1730,7 +1742,8 @@ function sparTick(dt, t) {
   let want = 0;
   if (ps) { const [A, B] = ps, quiet = now - Math.max(lastAction, A.lastAct || 0, B.lastAct || 0);
     SP.close = A.base.distanceTo(B.base) < 5.5 && !P.size;   /* while a blast is in flight only shadowboxing in place, so nobody seems to dodge it */
-    if (quiet > (SP.close ? 2000 : 1500)) want = 1; }
+    const drawingNow = [A, B].some(f => f.charging && f.chargeT < 4);   /* the first seconds of a charge belong to drawing circles in the air */
+    if (quiet > (SP.close ? 2000 : 1500) && !drawingNow) want = 1; }
   SP.k += (want - SP.k) * Math.min(1, dt * (want ? (SP.close ? 1.4 : 3.5) : 8));
   if (!ps || SP.k < .01) { SP.k = want ? SP.k : 0; for (const f of F.values()) f.sparOff = null; SP.thetaT = 0; return; }
   const [A, B] = ps, dir = B.base.clone().sub(A.base).setY(0); if (dir.lengthSq() < 1e-4) dir.set(1, 0, 0); dir.normalize();
@@ -1808,11 +1821,18 @@ const frameFn = (dtOverride) => {
     else for (let i = 0; i < A_.length; i += 3) { A_[i] += dt * moteSpeed * .5; A_[i + 1] += Math.sin(t * .7 + i) * dt * .1; if (A_[i] > 24) A_[i] = -24; }
     mp.needsUpdate = true; }
   for (const fn of envTicks) fn(dt, t);
-  if (camFocusT > 0 && camFocus) { camFocusT -= rawDt; controls.target.lerp(camFocus.clone().setY(1.6), .06); } else controls.target.lerp(baseTarget, .03);
-  if (performance.now() > userCamUntil && !window.__noDirector) {   // director: close-up for brawls and knock-outs, wide otherwise
+  const cerOn = cerCam && performance.now() < cerCam.until;
+  if (cerOn) {} else if (camFocusT > 0 && camFocus) { camFocusT -= rawDt; controls.target.lerp(camFocus.clone().setY(1.6), .06); } else controls.target.lerp(baseTarget, .03);
+  if (performance.now() > userCamUntil && !window.__noDirector && !cerOn) {   // director: close-up for brawls and knock-outs, wide otherwise
     const want = performance.now() < closeUntil ? closeDist : 15; directorDist += (want - directorDist) * Math.min(1, rawDt * 1.6);
     const off = camera.position.clone().sub(controls.target); off.setLength(directorDist); camera.position.copy(controls.target).add(off);
   }
+  if (cerCam && performance.now() < cerCam.until && cerCam.f) {   /* award ceremony: the camera holds on the winner's front, winner left of centre so the honours panel does not cover them */
+    const w = cerCam.f, fy = w.yaw || 0, fr = new THREE.Vector3(Math.sin(fy), 0, Math.cos(fy)), rt = new THREE.Vector3(fr.z, 0, -fr.x), lift = w.liftY || 0;
+    const wantPos = w.g.position.clone().setY(0).addScaledVector(fr, 8.6).addScaledVector(rt, 1.4).setY(3.1 + lift), look = w.g.position.clone().setY(1.9 + lift).addScaledVector(rt, 1.5);
+    const k = Math.min(1, rawDt * 2.2); camera.position.lerp(wantPos, k); controls.target.lerp(look, k); controls.autoRotate = false;
+    for (const o of F.values()) if (o !== w && o.tag) o.tag.style.opacity = '0';   /* the loser's name tag would float over the winner */
+  } else if (cerCam) { controls.autoRotate = cerCam.auto; for (const o of F.values()) if (o.tag) o.tag.style.opacity = ''; cerCam = null; }
   controls.update();
   for (const o of occluders) { if (o.material.opacity < 1) { o.material.opacity = Math.min(1, o.material.opacity + dt * 2); if (o.material.opacity >= 1) { o.material.transparent = false; o.material.needsUpdate = true; } } }
   for (const f of F.values()) {   // safety net: fade anything standing between the camera and a fighter
@@ -1838,11 +1858,11 @@ if (LIVE) {   // fixed address: when this match is over and a newer one is on, s
   let overAt = 0;
   setInterval(async () => {
     try {
-      if (!S || S.status !== 'over') { overAt = 0; return; }
+      if (!S || S.status !== 'over') { overAt = 0; window.__sawLive = true; return; }
       if (!overAt) overAt = Date.now();
-      if (Date.now() - overAt < (new URLSearchParams(location.search).get('idle') === '1' ? 0 : 25000)) return;
+      if (Date.now() - overAt < (new URLSearchParams(location.search).get('idle') === '1' && !window.__sawLive ? 0 : 25000)) return;
       const j = await (await fetch('/arena/live.json', {cache: 'no-store'})).json();
-      if (j.room && j.room !== ROOM) location.reload();
+      if (j.room && j.room !== ROOM) { if (BROADCAST) location.replace('/arena/live?broadcast=1' + KQ); else location.reload(); }   /* a fresh address: "idle=1" must not carry into the new match or it would cut its ceremony short */
     } catch (e) {}
   }, 5000);
 }
@@ -1911,8 +1931,8 @@ function houseLabel(agent) {   // the real AI models behind the house fighters, 
   }
   setInterval(async () => {
     if (!S || REPLAY) return;
-    if (S.status !== 'over') { overAt = 0; if (idleShown) { $('idle').classList.remove('on'); idleShown = false; } return; }
-    if (!overAt) overAt = Date.now() - (IDLE_NOW ? 30000 : 0);
+    if (S.status !== 'over') { overAt = 0; window.__sawLive = true; if (idleShown) { $('idle').classList.remove('on'); idleShown = false; } return; }
+    if (!overAt) overAt = Date.now() - (IDLE_NOW && !window.__sawLive ? 30000 : 0);   /* idle=1 only skips the wait for a match that was already over when the page loaded */
     if (!idleShown && Date.now() - overAt > 34000) showIdle();   // after the winner ceremony: ranking card
     if (idleShown && Date.now() - overAt > 52000 && !window.__hlGo) { window.__hlGo = true; if (!(await nextHighlight())) window.__hlGo = false; }   // then a highlight
   }, 1000);
