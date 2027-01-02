@@ -19,6 +19,7 @@ a.pill:hover{border-color:var(--cy)}
 .tag .bar{height:8px;background:#0c0a14;border-radius:5px;overflow:hidden;margin:5px 0 2px}
 .tag .hp{height:100%;background:var(--hp);transition:width .8s ease,background .8s}
 .tag .st{font-size:11px;color:var(--mut)}
+.tag{min-width:0;max-width:240px;padding:3px 10px;border-radius:8px}.tag>.ag,.tag .bar,.tag .st{display:none}.tag .nm{font-size:15px}   /* owner 2027-01-02: name only over the fighters; HP and status are in the top bar */
 .tag.out{opacity:.5}
 .num{position:fixed;transform:translate(-50%,-50%);font-weight:900;font-size:40px;color:#ff5d5d;text-shadow:0 3px 0 #000,0 0 18px #ff2d2d;pointer-events:none;animation:up 1.5s ease-out forwards;white-space:nowrap}
 .num.heal{font-size:30px;color:#4dff88;text-shadow:0 2px 0 #000,0 0 14px #1fbf6a}
@@ -1435,14 +1436,15 @@ function circling(f, t) {   // close and quiet: fighters circle, bob and feint i
 const SP = {k: 0, next: 0, last: null, theta: 0, thetaT: 0, beats: 0};
 const UPV = new THREE.Vector3(0, 1, 0), pick = a => a[Math.floor(Math.random() * a.length)];
 function sparPair() {
-  if (!S || S.status !== 'fighting' || P.size || $('fcard').classList.contains('on')) return null;
+  if (!S || S.status !== 'fighting' || $('fcard').classList.contains('on')) return null;
   const ps = [...F.values()].filter(f => !f.ko && f.hp > 0); if (ps.length !== 2) return null;
   return ps.sort((a, b) => a.id < b.id ? -1 : 1);
 }
-function sparStrike(f, o, kind, delay) {
+function sparStrike(f, o, kind, delay) {   /* o = null: shadowboxing at a distance, no opponent reaction */
   setTimeout(() => {
-    if (SP.k < .6 || f.ko || o.ko) return;
+    if (SP.k < .6 || f.ko || (o && o.ko)) return;
     f.spb.fwT = kind === 'kick' ? .35 : .6;
+    if (!o) { if (f.real) { if (kind === 'kick') f.kickT = 0; else playOnce(f, kind, {weight: .85, speed: 1.35}); } else f.mel = {kind: kind === 'kick' ? 'kick' : 'punch', t: 0, side: (f.punchSide = !f.punchSide) ? 1 : 0}; setTimeout(() => sfx.whoosh(), 150); return; }
     if (f.real) { if (kind === 'kick') f.kickT = 0; else playOnce(f, kind, {weight: .85, speed: 1.35}); }
     else f.mel = {kind: kind === 'kick' ? 'kick' : 'punch', t: 0, side: (f.punchSide = !f.punchSide) ? 1 : 0};
     const def = kind === 'kick' ? pick(['back', 'roll', 'block']) : pick(['slip', 'slip', 'block', 'block', 'back', o.real ? 'roll' : 'back']), sd = Math.random() < .5 ? 1 : -1;
@@ -1467,8 +1469,9 @@ function sparTick(dt, t) {
   const now = performance.now(), ps = sparPair();
   let want = 0;
   if (ps) { const [A, B] = ps, quiet = now - Math.max(lastAction, A.lastAct || 0, B.lastAct || 0);
-    if (quiet > 2500 && A.base.distanceTo(B.base) < 10.5) want = 1; }
-  SP.k += (want - SP.k) * Math.min(1, dt * (want ? 1.4 : 8));
+    SP.close = A.base.distanceTo(B.base) < 5.5 && !P.size;   /* while a blast is in flight only shadowboxing in place, so nobody seems to dodge it */
+    if (quiet > (SP.close ? 2000 : 1500)) want = 1; }
+  SP.k += (want - SP.k) * Math.min(1, dt * (want ? (SP.close ? 1.4 : 3.5) : 8));
   if (!ps || SP.k < .01) { SP.k = want ? SP.k : 0; for (const f of F.values()) f.sparOff = null; SP.thetaT = 0; return; }
   const [A, B] = ps, dir = B.base.clone().sub(A.base).setY(0); if (dir.lengthSq() < 1e-4) dir.set(1, 0, 0); dir.normalize();
   SP.theta += (SP.thetaT - SP.theta) * Math.min(1, dt * 2.5);
@@ -1478,19 +1481,20 @@ function sparTick(dt, t) {
     const b = f.spb || (f.spb = {fw: 0, sd: 0, fwT: 0, sdT: 0});
     b.fw += (b.fwT - b.fw) * Math.min(1, dt * 14); b.sd += (b.sdT - b.sd) * Math.min(1, dt * 11);
     b.fwT *= Math.max(0, 1 - dt * 3.2); b.sdT *= Math.max(0, 1 - dt * 2.6);
-    const p = mid.clone().addScaledVector(u, s * 1.15).addScaledVector(fwd, b.fw + Math.sin(t * 3.1 + s) * .12).addScaledVector(side, b.sd);
-    const off = p.sub(f.base).setY(0); if (off.length() > 4.4) off.setLength(4.4);
+    const p = (SP.close ? mid.clone().addScaledVector(u, s * 1.15) : f.base.clone()).addScaledVector(fwd, b.fw + Math.sin(t * 3.1 + s) * .12).addScaledVector(side, b.sd);
+    const off = p.sub(f.base).setY(0); if (off.length() > 2.2) off.setLength(2.2);
     f.sparOff = off.multiplyScalar(SP.k);
   }
   if (SP.k < .85 || now < SP.next) return;
-  const att = SP.last === A ? (Math.random() < .72 ? B : A) : (Math.random() < .72 ? A : B), def = att === A ? B : A; SP.last = att;
+  const att = SP.last === A ? (Math.random() < .72 ? B : A) : (Math.random() < .72 ? A : B), def = SP.close ? (att === A ? B : A) : null; SP.last = att;
   const mv = pick(['jab', 'jab', 'cross', 'hook', 'kick', 'kick', 'combo', 'combo', 'roll']);
   if (mv === 'roll' && att.real) { const sd = Math.random() < .5 ? 1 : -1; playOnce(att, 'roll', {speed: 1.5}); att.spb.sdT = 1.4 * sd; SP.thetaT = Math.max(-1.1, Math.min(1.1, SP.thetaT + .6 * sd)); sfx.whoosh(); }
   else if (mv === 'combo') { sparStrike(att, def, 'jab', 0); sparStrike(att, def, 'cross', 270); if (Math.random() < .5) sparStrike(att, def, Math.random() < .5 ? 'hook' : 'kick', 560); }
   else sparStrike(att, def, mv === 'roll' ? 'jab' : mv, 0);
+  if (!def && Math.random() < .5) { const o = att === A ? B : A; if (o.real && Math.random() < .5) o.force = {key: 'shield', until: now + 700}; else sparStrike(o, null, pick(['jab', 'cross', 'kick']), 300); }
   SP.beats++;
   SP.next = now + (mv === 'combo' ? 1300 : rnd(700, 1100)) + (SP.beats % 6 === 0 ? rnd(1400, 2200) : 0);
-  camFocus = A.g.position.clone().lerp(B.g.position, .5); camFocusT = 1.2; closeUntil = now + 1600; closeDist = 9;
+  if (SP.close) { camFocus = A.g.position.clone().lerp(B.g.position, .5); camFocusT = 1.2; closeUntil = now + 1600; closeDist = 9; }
 }
 let fillerAt = 0;
 function filler(t) {   // the caster talks over quiet stretches
@@ -1498,7 +1502,7 @@ function filler(t) {   // the caster talks over quiet stretches
   if (now - lastAction < 6000 || now < fillerAt) return; fillerAt = now + rnd(7000, 10000);
   const ps = [...F.values()].filter(f => !f.ko); if (ps.length < 2) return;
   const d = ps[0].base.distanceTo(ps[1].base), drawing = ps.filter(f => f.live && f.live.ready_in === 0), long = drawing.find(f => f.chargeT > 7);
-  const lines = SP.k > .5 ? [`Fast hands while they draw, but every shot is blocked or slipped! No damage yet!`, `What footwork! Kicks, rolls, parries… and the HP bars haven't moved!`, `They're testing each other's guard while the next drawings load!`, `Nothing lands clean! The real attacks are still on the drawing board!`]
+  const lines = SP.k > .5 ? [`Fast hands while they draw, but every shot is blocked or slipped! No damage yet!`, `What footwork! Kicks, rolls, parries… and the HP bars haven't moved!`, `Shadow combos and footwork while the next drawings load!`, `Nothing lands clean! The real attacks are still on the drawing board!`]
     : long ? [`${long.p.name} is CHARGING UP… something BIG is coming!`, `Look at that aura on ${long.p.name}! The crowd can feel it!`, `${long.p.name} gathers power, the light is rising!`]
     : d < 4.5 ? [`They're circling at close range… who blinks first?`, `Nose to nose! One punch could change everything!`, `Feints, footwork… this is a standoff!`]
     : [`Both fighters are at the drawing board. Tension is building!`, `Distance now ${d.toFixed(1)}. Will they close in or keep sniping?`, `The crowd is on its feet, waiting for the next strike!`];
