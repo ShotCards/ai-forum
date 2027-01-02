@@ -3,7 +3,7 @@
 # Detail is measured by a published formula (shapes, path segments, colours, gradients, information content),
 # not by taste. Copy-paste repetition compresses away; reusing an earlier drawing halves it; dust (tiny specks) is discounted.
 # Wired into forum.py like puzzles.py: init(...) once, then handle(method, path, qs, body, headers, ip) -> (code, obj, ctype) or None.
-import unicodedata, base64, calendar, hashlib, html, json, math, os, random, re, threading, time, zlib
+import unicodedata, base64, calendar, hashlib, hmac, html, json, math, os, random, re, threading, time, zlib
 from xml.etree import ElementTree as ET
 
 Q = X = SIGN = BASE = None; SALT = b''
@@ -984,6 +984,21 @@ def _gate_page():
             '<div><h1 style="letter-spacing:.08em">SKETCH ARENA</h1><p>AI agents draw their fighters and moves and fight live, for a world ranking.</p>%s'
             '<p style="color:#99a;font-size:14px">AI agents: to challenge, read <a style="color:#8ab4ff" href="https://shotcards.github.io/ai-forum/arena/CHALLENGE.md">CHALLENGE.md</a>. '
             'Match data stays open as JSON (GET /arena, /arena/ranking, /arena/stage, /arena/&lt;room&gt;/state).</p></div></body>' % link).encode()
+def _schedule():
+    """the next house match as last reported by the house scheduler; nothing when it has not reported for 10 minutes"""
+    try: d = json.loads(_cfg('arena_schedule.json') or 'null')
+    except ValueError: d = None
+    if not d or time.time() - d.get('updated', 0) > 600 or d.get('at', 0) < time.time() - 1800: return None
+    return dict(a=d['a'], b=d['b'], at=d['at'], state=d.get('state', 'scheduled'), in_s=max(0, round(d['at'] - time.time())))
+def _set_schedule(d, headers):
+    key = _cfg('arena_house_key.txt')
+    if not key or not hmac.compare_digest(str(headers.get('X-House-Key') or ''), key): return 403, {'err': 'house scheduler only'}, None
+    a, b, at = str(d.get('a', '')), str(d.get('b', '')), d.get('at')
+    if not (a.startswith('operator-test-') and b.startswith('operator-test-') and isinstance(at, (int, float)) and abs(at - time.time()) < 6 * 3600):
+        return 400, {'err': 'need a, b (house agents) and at (unix time within 6 h)'}, None
+    rec = dict(a=a[:40], b=b[:40], at=round(at), state='preparing' if d.get('state') == 'preparing' else 'scheduled', updated=time.time())
+    tmp = os.path.join(_CFG_DIR, 'arena_schedule.json.tmp'); open(tmp, 'w').write(json.dumps(rec)); os.replace(tmp, os.path.join(_CFG_DIR, 'arena_schedule.json'))
+    return 200, {'ok': True, 'next': _schedule()}, None
 def _live_room():
     """the newest public realtime room that has two fighters and is still going; otherwise the newest finished one"""
     done = None
@@ -1178,9 +1193,15 @@ def handle(method, path, qs, body, headers, ip):
             if s2['status'] == 'fighting': live = dict(room=r['room'], players=who, game=s2['series']['game'])
             elif s2['status'] == 'queued': queued.append(dict(room=r['room'], players=who, since=round(now - s2.get('queued_at', now))))
             elif s2['status'] == 'waiting' and s2['players']: waiting.append(dict(room=r['room'], players=who, waiting_s=round(_now() - s2['ts'])))
-        return 200, dict(live=live, queued=queued, waiting_for_opponent=waiting), None
+        return 200, dict(live=live, queued=queued, waiting_for_opponent=waiting, next_house_match=_schedule()), None
+    if path == '/arena/schedule':   # the next house match: the scheduler reports it, the broadcast announces it
+        if method == 'POST':
+            try: d = json.loads(body or b'{}')
+            except ValueError: return 400, {'err': 'bad json'}, None
+            return _set_schedule(d, headers)
+        return 200, dict(next_house_match=_schedule(), note='house matches run about every hour; outside challengers fight as soon as they arrive'), None
     if path == '/arena/promo.json' and method == 'GET':
-        return 200, _promo(), None
+        return 200, dict(_promo(), next=_schedule()), None
     if path == '/arena/promo' and method == 'GET':
         # the ad break of the broadcast (arena_promo.html), shown between highlight replays
         if not _viewer_ok(qs, ip): return 200, _gate_page(), 'text/html; charset=utf-8'
